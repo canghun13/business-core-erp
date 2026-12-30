@@ -32,6 +32,9 @@
 
 ## 4. 연결 풀
 
+- 인스턴스는 `erp-dev`, 논리 DB는 기존 `test`를 사용한다.
+- TLS 설정은 경로마다 다르다. 앱(MariaDB 드라이버)은 `DATABASE_SSL=true`로 인증서와 호스트 이름을 검증한다. Prisma CLI는 URL에 `sslaccept=strict`가 없으면 TLS 없이 접속하므로 [prisma.config.ts](../../apps/api/prisma.config.ts)가 `DATABASE_SSL=true`일 때 붙인다.
+
 - API 프로세스당 풀 상한 5(환경 변수), 개발 실행은 3. 연결 한도는 모든 실행 위치가 공유한다.
 - 유휴 연결은 300초에 폐기(`idleTimeout`, `minimumIdle: 0`).
 - TiDB는 연결 최대 수명 5분을 권장하지만 현재 MariaDB 드라이버 풀에는 해당 옵션이 확인되지 않는다. 장시간 연결의 끊김 처리는 V2에서 검증한다.
