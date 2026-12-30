@@ -43,6 +43,33 @@ V10은 Linux·CI 확인이 남아 있다.
 
 `.github/workflows/ci.yml`을 작성했다. GitHub에서 **아직 실행하지 않았으므로** Linux·CI 결과는 미검증이다. 로컬에서는 워크플로의 YAML 형식과 lockfile의 Linux용 바이너리 항목만 확인했다.
 
+### 2026-12-30, API Dockerfile (Docker 없음)
+
+Windows와 WSL(Ubuntu 20.04)에 Docker가 없고 새로 설치하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| 이미지 빌드, `.dockerignore` 적용, 비루트 실행, Linux에서의 종료 신호, 컨테이너의 health 응답 | **미검증** |
+| 임시 폴더에서 빌드·프로덕션 설치 단계를 재현(Windows) | 성공 |
+| 재현한 결과물 기동: `/health/live` 200, DB 미설정 `/health/ready` 503 | 성공 |
+
+Windows 재현은 이미지 검증을 대신하지 않는다.
+
+### 2026-12-30, CI의 이미지 검증 작업
+
+`ci.yml`에 `image` 작업을 추가했다. GitHub에서 **아직 실행하지 않았으므로** 위의 미검증 항목은 그대로다.
+
+| 확인 항목 | 방법 |
+| --- | --- |
+| 이미지 빌드 | `docker build` (게시 없음) |
+| 런타임 의존성 | 네트워크 없는 컨테이너에서 [check-image-runtime.mjs](../../scripts/check-image-runtime.mjs): 설치된 모든 패키지의 필수 의존성, Prisma query compiler와 MariaDB 드라이버 적재 |
+| 비루트 | 이미지의 `User`, PID 1의 UID |
+| 자원 제한 | `--memory=512m --cpus=0.1`, 90초 안 기동, OOM 없음 |
+| health | `/health/live` 200, `/health/ready` 503 (`DATABASE_URL` 없음) |
+| 종료 | `--init` 없이 `docker stop`, 종료 코드 0 또는 143 |
+
+의존성 검사 스크립트만 Windows의 재현 폴더에서 실행했다. 정상 상태는 통과했고, `mariadb` 패키지나 MySQL query compiler를 숨기면 실패했다. CI의 0.1 CPU 제한은 Render의 실제 성능을 대신하지 않는다(V6).
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |

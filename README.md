@@ -42,7 +42,29 @@ npm run dev
 
 ### CI
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 같은 브랜치의 이전 실행은 취소하고, 실행 시간은 15분으로 제한한다.
+[.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 이 검사가 통과하면 API 이미지를 빌드해 런타임 의존성, 비루트 실행, 512MB·0.1 CPU에서의 기동·health 응답·정상 종료를 확인한다. 이미지는 게시하지 않는다. 같은 브랜치의 이전 실행은 취소하고, 작업별 실행 시간은 15분·10분으로 제한한다.
+
+### API 컨테이너
+
+[Dockerfile](Dockerfile)은 API만 담는다. 이미지는 CI에서 검증한다([검증 기록](docs/architecture/10-verification-plan.md)).
+
+```text
+docker build -t erp-api .
+docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
+```
+
+- `/health/live`는 200, `DATABASE_URL`이 없으면 `/health/ready`는 503이다.
+- 설정은 실행 시 환경 변수로만 주입한다. 이미지에 `.env`를 넣지 않는다.
+
+| 변수 | 컨테이너 기본값 | 비고 |
+| --- | --- | --- |
+| `PORT` | `3000` | 호스팅이 지정하면 그 값을 쓴다 |
+| `NODE_OPTIONS` | `--max-old-space-size=384` | 512MB 인스턴스 기준. 메모리에 맞게 바꾼다 |
+| `CORS_ORIGINS` | 없음(모두 거부) | web의 정확한 origin |
+| `DATABASE_URL` | 없음 | 비밀값. 런타임(DML) 계정 |
+| `DATABASE_SSL` | `false` | TiDB는 `true` |
+| `DATABASE_POOL_SIZE` | `3` | 배포 시 `5` 이하 |
+| `API_DOCS_ENABLED` | `false` | |
 
 ### 환경 변수
 

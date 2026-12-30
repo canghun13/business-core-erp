@@ -1,0 +1,21 @@
+# 모두 제외하고 API 이미지에 필요한 것만 허용한다.
+**
+
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.base.json
+!apps/api/package.json
+!apps/api/tsconfig.json
+!apps/api/tsconfig.build.json
+!apps/api/nest-cli.json
+!apps/api/prisma.config.ts
+!apps/api/prisma/**
+!apps/api/src/**
+!apps/web/package.json
+!e2e/package.json
+
+# 허용한 폴더 안에서도 제외한다.
+apps/api/src/generated
+**/.env
+**/.env.*
