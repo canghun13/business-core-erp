@@ -28,7 +28,7 @@ business-core-erp/
 
 - `packages/`는 처음에 만들지 않는다. 두 워크스페이스가 실제로 같은 코드를 실행해야 할 때 추가한다.
 - web과 api는 서로의 소스를 import하지 않는다. 공유 지점은 OpenAPI 문서뿐이다([02](02-api-contract.md)).
-- Node는 24 LTS로 고정한다(`engines`, `.nvmrc`; Docker 이미지와 CI는 추가할 때 일치시킨다).
+- Node는 24 LTS로 고정한다(`engines`, `.nvmrc`; CI는 `.nvmrc`를 읽는다. Docker 이미지는 추가할 때 일치시킨다).
 - api와 web은 ESM이다. TypeScript는 6.0을 쓴다(7.x는 사용 도구의 지원 범위 밖). npm lockfile은 커밋한다.
 
 ## 2. 모듈 구성
