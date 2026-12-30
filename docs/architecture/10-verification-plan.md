@@ -1,0 +1,71 @@
+# 10. 초기 검증 계획
+
+상태: **V1~V9, V11은 미검증, V10은 일부 확인**(2026-12-30 기준). 결과는 실행 일자, 버전, 근거와 함께 이 문서에 기록한다. 실행하지 않은 항목을 통과로 표시하지 않는다.
+
+## 1. 순서
+
+V1·V2·V4는 설계를 바꿀 수 있으므로 업무 모듈 구현 전에 끝낸다.
+
+## 2. 항목
+
+| ID | 주제 | 확인 내용 | 통과 기준 | 실패 시 |
+| --- | --- | --- | --- | --- |
+| V1 | TiDB 버전·기능 | Starter의 `SELECT VERSION()`, FK 강제 | FK 위반이 거부됨(v8.5.0 이상 기대) | ADR-0002 재검토 |
+| V2 | Prisma 호환 | Prisma 메이저 버전과 MySQL 드라이버 어댑터 확정, TLS 접속, 복합 PK·복합 FK(범위 컬럼 공유, 선택 참조), DB를 만들지 않는 `migrate diff`와 `migrate deploy`, `FOR UPDATE` raw 쿼리, 대화형 트랜잭션, `DECIMAL`, 오류 코드 매핑, `uuid(7)` | Starter에서 `test_` 접두어 시험 테이블의 생성·변경·CRUD·롤백이 성공하고 기존 데이터에 변화 없음 | 버전 고정 또는 마이그레이션 SQL 수동 관리 |
+| V3 | DB 계정 | 런타임·마이그레이션 계정 분리, 계정명 접두어 규칙, 런타임 DDL 차단, 테이블 단위 권한 | 허용 밖 작업이 모두 거부됨 | 권한 모델 조정 |
+| V4 | 인증·쿠키 | Pages ↔ Render 교차 사이트에서 Chrome, Edge, Firefox, Safari(iOS 포함)의 로그인·갱신·로그아웃, `Partitioned` 동작, 회전·재사용 탐지, CSRF 거부 | 지원 브라우저에서 새로고침 후 세션 유지, 공격 시나리오 거부 | 동일 사이트 구성 검토(ADR-0003) |
+| V5 | Pages SPA | base 경로, 딥링크 새로고침(`404.html` 방식), 정적 자산 경로, meta CSP와 Ant Design | 딥링크 진입 정상, CSP 위반 없음 | `HashRouter` 전환, CSP 조정 |
+| V6 | Render 자원 | 빌드 가능 여부, 콜드 스타트, 유휴·부하 시 메모리, scrypt 지연, 동시 요청 p95, 프록시 IP | 메모리 상시 400MB 이하, 로그인 p95 2초 이하(콜드 스타트 제외) | 해시 파라미터·풀·빌드 방식 조정 |
+| V7 | 격리·동시성 | 교차 테넌트·기업 접근, [08](08-financial-integrity.md#6-동시성-시나리오-테스트-필수) 시나리오를 테스트 전용 테넌트에서 실행, 교착 재시도, 멱등 재요청 | 누출·중복·음수·번호 충돌 0건 | 잠금 설계 수정 |
+| V8 | 백업 | 덤프 도구 선택, 덤프 생성, 파일 무결성, 행 수 대조(복원 검증은 U1로 별도 관리) | 덤프 생성 성공, 행 수 일치 | 도구 변경 |
+| V9 | RU 소모 | 로그인, 목록, 확정 1건의 RU와 마이그레이션·시드 RU | 예상 월 사용량이 할당의 50% 이하 | 쿼리·캐시·인덱스 조정 |
+| V10 | 도구 구성 | Node 24, Jest와 Vite/TypeScript 구성(`import.meta`, ESM), Playwright, Windows CMD·PowerShell·Linux에서 같은 script | 세 셸과 CI에서 성공 | 설정 조정 |
+| V11 | 요금·약관 | 저장소 공개 여부와 Pages·Actions 무료 조건, Render 무료 전송량, 결제 수단 없이 가능한지 | 추가 비용 0원 확인 | 구성 변경 |
+
+## 2-1. 실행 기록
+
+### 2026-12-30, 개발 기반 (Windows 11, Node 24.21.0, npm 11.19.0)
+
+| 확인 | 결과 |
+| --- | --- |
+| 설치, Prisma client 생성(모델 없음), 타입 검사, lint, 빌드 | 성공 |
+| Jest: api(ESM, 데코레이터), web(jsdom, ESM) | 성공. DB 연결 테스트는 건너뜀 |
+| Playwright Chromium: 시작 화면·404 | 성공 |
+| 빌드한 API의 `/health/live` 200, DB 미설정 `/health/ready` 503 | 성공 |
+| CMD·PowerShell에서 `npm run check` | 성공 |
+| Linux, CI | 미실행 |
+| DB 연결 테스트 | 미실행 |
+| TiDB 관련 항목 | 미실행 |
+
+V10은 Linux·CI 확인이 남아 있다.
+
+## 2-2. 미해결 사항
+
+| ID | 내용 | 영향 | 상태 |
+| --- | --- | --- | --- |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | 미해결 |
+| U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
+
+## 3. 검사 구분
+
+| 구분 | 명령 | DB |
+| --- | --- | --- |
+| 일반 자동 검사 | `npm run check`, `npm run test:e2e` | 접속하지 않음 |
+| DB 통합 테스트 | `npm run test:db` (명시 실행) | 공용 TiDB, 테스트 전용 테넌트·식별자 |
+
+V1, V2, V7, V9는 공용 TiDB에서 [09](09-operations.md#6-데이터-격리)의 격리 규칙을 지켜 확인한다. 전체 DB 초기화와 승인 없는 데이터 삭제를 하지 않으며, 테스트는 기존 데이터를 바꾸지 않는다. TiDB 검증은 스키마·잠금 쿼리를 바꾸는 모듈 작업마다 다시 실행한다. MySQL에서의 동작은 검증하지 않는다.
+
+## 4. 문서로 확인한 사실 (실측 아님)
+
+2026-12-30에 공식 문서를 조회한 내용이다.
+
+| 사실 | 출처 |
+| --- | --- |
+| TiDB FK는 v6.6.0 도입, v8.5.0 GA | [TiDB foreign key](https://docs.pingcap.com/tidb/stable/foreign-key/) |
+| CHECK 제약 기본 비활성 | [TiDB constraints](https://docs.pingcap.com/tidb/stable/constraints/) |
+| `REPEATABLE READ`는 스냅샷 격리, gap lock 미지원 | [Isolation levels](https://docs.pingcap.com/tidb/stable/transaction-isolation-levels/), [Pessimistic transaction](https://docs.pingcap.com/tidb/stable/pessimistic-transaction/) |
+| Starter 연결·트랜잭션 제한 | [Serverless limitations](https://docs.pingcap.com/tidbcloud/serverless-limitations/) |
+| 무료 Starter 백업 1일 보관, 새 인스턴스 복원 | [Backup and restore](https://docs.pingcap.com/tidbcloud/backup-and-restore-serverless/) |
+| Render Free 제약 | [Render free](https://render.com/docs/free) |
+
+Prisma 버전별 TiDB 지원(특히 Prisma 7 이상의 드라이버 어댑터 조합)은 공식 근거를 확인하지 못했다.

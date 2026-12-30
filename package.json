@@ -1,0 +1,49 @@
+{
+  "name": "business-core-erp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "e2e"
+  ],
+  "engines": {
+    "node": ">=24.21.0 <25",
+    "npm": ">=11.19.0 <12"
+  },
+  "packageManager": "npm@11.19.0",
+  "scripts": {
+    "postinstall": "npm run db:generate",
+    "db:generate": "npm run db:generate --workspace=@erp/api",
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test --workspaces --if-present",
+    "test:db": "npm run test:db --workspace=@erp/api",
+    "test:e2e": "npm run build && npm run e2e --workspace=@erp/e2e",
+    "e2e:install": "npm run install-browsers --workspace=@erp/e2e",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@jest/globals": "30.5.2",
+    "@swc/core": "1.16.32",
+    "@swc/jest": "0.2.39",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.1",
+    "jest": "30.5.2",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.79.0"
+  },
+  "overrides": {
+    "effect": "3.22.5",
+    "mysql2": "3.27.0"
+  }
+}
