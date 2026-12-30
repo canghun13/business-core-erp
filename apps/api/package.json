@@ -1,0 +1,31 @@
+{
+  "name": "@erp/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:generate": "prisma generate",
+    "dev": "nest start --watch",
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node ../../scripts/jest.mjs",
+    "test:db": "node ../../scripts/jest.mjs --config jest.db.config.js"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "@nestjs/common": "12.8.0",
+    "@nestjs/core": "12.8.0",
+    "@nestjs/platform-fastify": "12.8.0",
+    "@nestjs/swagger": "12.2.0",
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "12.1.0",
+    "@nestjs/testing": "12.8.0",
+    "prisma": "7.10.1"
+  }
+}

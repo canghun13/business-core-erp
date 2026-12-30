@@ -1,2 +1,89 @@
 # business-core-erp
+
 Multi-tenant ERP system for small and medium-sized businesses
+
+중소기업용 멀티테넌트 ERP. 현재는 **개발 기반 단계**이며 시작 화면과 health API만 있다. 업무 기능은 없다.
+
+## 기술 구성
+
+| 영역 | 버전 |
+| --- | --- |
+| 런타임 | Node 24.21 · npm 11.19 · TypeScript 6.0.3 |
+| web | React 19.3.1 · Vite 8.4.6 · Ant Design 6.7.5 · TanStack Query 5.109 · React Router 8.5.5 |
+| api | NestJS 12.8 (Fastify) · Prisma 7.10.1 (`mysql`, MariaDB 어댑터) · OpenAPI |
+| 품질 | Jest 30.5.2 · Playwright 1.66.1 · ESLint 10.17 · Prettier 3.10 |
+
+배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다(아직 배포하지 않음).
+
+## 실행
+
+저장소 루트에서 실행한다. CMD, PowerShell, bash에서 명령이 같다.
+
+```text
+npm ci
+npm run dev
+```
+
+- web: http://localhost:5173
+- API: http://localhost:3000/health/live
+
+| 명령 | 내용 |
+| --- | --- |
+| `npm run dev` | api와 web 개발 서버 |
+| `npm run build` | 전체 빌드 |
+| `npm run typecheck` | 타입 검사 |
+| `npm run lint` | ESLint |
+| `npm run format` / `npm run format:check` | Prettier |
+| `npm test` | Jest (api, web). DB 접속 없음 |
+| `npm run test:db` | DB 통합 테스트(명시 실행) |
+| `npm run e2e:install` | Playwright Chromium 설치(최초 1회) |
+| `npm run test:e2e` | 빌드 후 Playwright. 3000·4173 포트가 비어 있어야 한다 |
+| `npm run check` | 형식, lint, 타입, 빌드, 테스트 |
+
+### 환경 변수
+
+기본값만으로 시작 화면과 `/health/live`가 동작한다. 바꿀 때만 [apps/api/.env.example](apps/api/.env.example), [apps/web/.env.example](apps/web/.env.example)을 같은 폴더의 `.env`로 복사한다.
+
+API 문서 화면은 `API_DOCS_ENABLED=true`일 때 http://localhost:3000/api/docs 에서 열린다.
+
+### DB
+
+TiDB 인스턴스 1개, 논리 DB 1개를 집·회사·Render가 함께 사용한다. 로컬 MySQL과 DB 컨테이너는 사용하지 않는다. **이 DB에 쓰는 내용은 공개 시연과 공유된다.**
+
+`npm run check`, `npm test`, `npm run test:e2e`는 DB에 접속하지 않는다. `DATABASE_URL`이 없으면 API는 기동하고 `/health/ready`는 503을 반환한다.
+
+DB 통합 테스트는 접속 정보를 `apps/api/.env`(또는 셸 환경 변수)에 설정한 뒤 명시적으로 실행한다.
+
+```text
+npm run test:db
+```
+
+현재 테스트는 `SELECT 1` 연결 확인뿐이며 데이터를 바꾸지 않는다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+
+## 문서
+
+개발 규칙: [AGENTS.md](AGENTS.md)
+
+| 설계 문서 | 내용 |
+| --- | --- |
+| [01 구조와 모듈](docs/architecture/01-structure-and-modules.md) | 모노레포, 모듈 경계, 의존성 |
+| [02 API 계약](docs/architecture/02-api-contract.md) | 경로, 오류, 페이지, 버전 |
+| [03 테넌시와 데이터](docs/architecture/03-tenancy-and-data.md) | 계층, 격리, 복합 키·FK |
+| [04 보안과 권한](docs/architecture/04-security-and-access.md) | 관리자 분리, RBAC, 토큰, CORS·CSRF·XSS |
+| [05 사용자 정의](docs/architecture/05-customization.md) | 유형·속성·정책과 고정 규칙 |
+| [06 문서 수명주기](docs/architecture/06-document-lifecycle.md) | 채번, 상태, 부분 처리, 역거래, 감사 |
+| [07 모듈 연계](docs/architecture/07-module-integration.md) | 원장 연계 계약 |
+| [08 무결성](docs/architecture/08-financial-integrity.md) | 회계, 원가, 트랜잭션, 멱등성, 대사 |
+| [09 운영](docs/architecture/09-operations.md) | 무료 자원, 배포, 백업·복원, 이전 |
+| [10 검증 계획](docs/architecture/10-verification-plan.md) | 미검증 항목과 통과 기준 |
+
+| 결정 기록 | 내용 |
+| --- | --- |
+| [ADR-0001](docs/adr/0001-modular-monolith-monorepo.md) | 모듈러 모놀리스 |
+| [ADR-0002](docs/adr/0002-tenant-isolation-composite-keys.md) | 테넌트 격리 |
+| [ADR-0003](docs/adr/0003-auth-tokens-cross-site.md) | 토큰과 교차 사이트 세션 |
+| [ADR-0004](docs/adr/0004-transactions-and-idempotency.md) | 트랜잭션과 멱등성 |
+| [ADR-0005](docs/adr/0005-money-and-costing.md) | 금액과 원가 |
+| [ADR-0006](docs/adr/0006-free-hosting-and-environments.md) | 무료 호스팅과 환경 |
+
+> 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.
