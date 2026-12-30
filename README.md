@@ -40,6 +40,10 @@ npm run dev
 | `npm run test:e2e` | 빌드 후 Playwright. 3000·4173 포트가 비어 있어야 한다 |
 | `npm run check` | 형식, lint, 타입, 빌드, 테스트 |
 
+### CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 같은 브랜치의 이전 실행은 취소하고, 실행 시간은 15분으로 제한한다.
+
 ### 환경 변수
 
 기본값만으로 시작 화면과 `/health/live`가 동작한다. 바꿀 때만 [apps/api/.env.example](apps/api/.env.example), [apps/web/.env.example](apps/web/.env.example)을 같은 폴더의 `.env`로 복사한다.

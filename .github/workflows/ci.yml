@@ -1,0 +1,42 @@
+# DB, 서비스 컨테이너, secret을 사용하지 않는다. `npm run test:db`는 여기서 실행하지 않는다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # .nvmrc의 Node에 포함된 npm이 package.json의 engines를 충족한다(engine-strict).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check (format, lint, typecheck, build, test)
+        run: npm run check
+
+      - name: Install Playwright Chromium
+        run: npm exec --workspace=@erp/e2e -- playwright install --with-deps chromium
+
+      # 빌드는 check에서 끝났으므로 다시 하지 않는다.
+      - name: E2E
+        run: npm run e2e --workspace=@erp/e2e
