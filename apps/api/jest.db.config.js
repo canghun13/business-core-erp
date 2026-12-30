@@ -6,4 +6,5 @@ export default {
   ...base,
   testMatch: ['<rootDir>/test/**/*.db-test.ts'],
   maxWorkers: 1,
+  testTimeout: 30_000,
 };

@@ -5,9 +5,9 @@ import type { AppConfig, DatabaseConfig } from './config.js';
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
 
-function createClient(config: DatabaseConfig): PrismaClient {
+export function poolOptions(config: DatabaseConfig) {
   const url = new URL(config.url);
-  const adapter = new PrismaMariaDb({
+  return {
     host: url.hostname,
     port: Number(url.port || 3306),
     user: decodeURIComponent(url.username),
@@ -22,8 +22,11 @@ function createClient(config: DatabaseConfig): PrismaClient {
     connectTimeout: 5_000,
     acquireTimeout: 5_000,
     allowPublicKeyRetrieval: config.allowPublicKeyRetrieval,
-  });
-  return new PrismaClient({ adapter });
+  };
+}
+
+export function createClient(options: ReturnType<typeof poolOptions>): PrismaClient {
+  return new PrismaClient({ adapter: new PrismaMariaDb(options) });
 }
 
 @Injectable()
@@ -31,7 +34,7 @@ export class Database implements OnApplicationShutdown {
   private readonly client: PrismaClient | null;
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
-    this.client = config.database ? createClient(config.database) : null;
+    this.client = config.database ? createClient(poolOptions(config.database)) : null;
   }
 
   async isReachable(): Promise<boolean> {
