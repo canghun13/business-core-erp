@@ -1,4 +1,4 @@
-# DB, 서비스 컨테이너, secret을 사용하지 않는다. `npm run test:db`는 여기서 실행하지 않는다.
+# DB, DB 서비스 컨테이너, secret을 사용하지 않는다. `npm run test:db`는 여기서 실행하지 않는다.
 name: CI
 
 on:
@@ -40,3 +40,71 @@ jobs:
       # 빌드는 check에서 끝났으므로 다시 하지 않는다.
       - name: E2E
         run: npm run e2e --workspace=@erp/e2e
+
+  image:
+    # 검사가 실패한 커밋의 이미지는 빌드하지 않는다. 이미지는 어디에도 게시하지 않는다.
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: erp-api:ci
+      CONTAINER: erp-api-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t "$IMAGE" .
+
+      - name: Check runtime dependencies (no network)
+        run: docker run --rm -i --network none "$IMAGE" node --input-type=module < scripts/check-image-runtime.mjs
+
+      - name: Start with 512MB and 0.1 CPU (no DATABASE_URL)
+        run: |
+          docker run -d --name "$CONTAINER" --memory=512m --memory-swap=512m --cpus=0.1 \
+            -e PORT=8080 -p 127.0.0.1:8080:8080 "$IMAGE"
+          started=$SECONDS
+          until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health/live)" = 200 ]; do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != true ]; then
+              echo "::error::컨테이너가 종료됐습니다."; exit 1
+            fi
+            if [ $((SECONDS - started)) -ge 90 ]; then
+              echo "::error::90초 안에 기동하지 못했습니다."; exit 1
+            fi
+            sleep 2
+          done
+          echo "기동 시간: $((SECONDS - started))초"
+
+      - name: Verify non-root user and health responses
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' "$IMAGE")" = node
+          # 실제 서버 프로세스(PID 1)의 UID를 확인한다.
+          uid="$(docker exec "$CONTAINER" awk '/^Uid:/ {print $2}' /proc/1/status)"
+          echo "PID 1 UID: $uid"
+          test "$uid" != 0
+          ready="$(curl -s -o ready.json -w '%{http_code}' --max-time 30 http://127.0.0.1:8080/health/ready)"
+          cat ready.json; echo
+          test "$ready" = 503
+          grep -q '"code":"DATABASE_UNAVAILABLE"' ready.json
+          docker stats --no-stream --format '메모리: {{.MemUsage}}' "$CONTAINER"
+
+      # --init 없이 SIGTERM을 보낸다. 제한 시간을 넘겨 SIGKILL(137)되면 실패다.
+      - name: Stop gracefully
+        run: |
+          docker stop -t 30 "$CONTAINER"
+          code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")"
+          oom="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
+          echo "exit=$code oom=$oom"
+          test "$oom" = false
+          test "$code" = 0 || test "$code" = 143
+
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$CONTAINER" || true
+          docker logs "$CONTAINER" || true
+
+      - name: Remove container
+        if: always()
+        run: docker rm -f "$CONTAINER" || true
