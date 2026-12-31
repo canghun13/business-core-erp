@@ -38,6 +38,8 @@ services:
         value: https://canghun13.github.io
       - key: API_DOCS_ENABLED
         value: 'false'
+      - key: HSTS_MAX_AGE
+        value: '31536000'
       - key: DATABASE_SSL
         value: 'true'
       - key: DATABASE_POOL_SIZE

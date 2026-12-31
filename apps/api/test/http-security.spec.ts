@@ -32,6 +32,48 @@ afterEach(async () => {
 });
 
 describe('보안 헤더와 오류 응답', () => {
+  it('HSTS는 설정했을 때만 붙인다', async () => {
+    await start();
+    expect((await get('/health/live')).headers['strict-transport-security']).toBeUndefined();
+    await app!.close();
+
+    await start({ HSTS_MAX_AGE: '31536000', RATE_LIMIT_PER_MINUTE: '1' });
+    // 200, 404, 429 모두. includeSubDomains와 preload는 없다.
+    for (const url of ['/health/live', '/nope', '/nope']) {
+      expect((await get(url)).headers['strict-transport-security']).toBe('max-age=31536000');
+    }
+  });
+
+  it('HSTS_MAX_AGE는 0을 허용하고 숫자가 아니면 거부한다', () => {
+    expect(loadConfig({ HSTS_MAX_AGE: '0' }).hstsMaxAge).toBe(0);
+    for (const value of ['-1', '1y', '1.5', 'max-age=1']) {
+      expect(() => loadConfig({ HSTS_MAX_AGE: value })).toThrow('HSTS_MAX_AGE');
+    }
+  });
+
+  it('preflight는 요청한 헤더와 메서드를 반사하지 않는다', async () => {
+    await start();
+    const preflight = (from: string, method: string, headers: string) =>
+      app!.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/anything',
+        headers: {
+          origin: from,
+          'access-control-request-method': method,
+          'access-control-request-headers': headers,
+        },
+      });
+    const response = await preflight(origin, 'DELETE', 'x-not-allowed');
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(response.headers['access-control-allow-methods']).toBe('GET, HEAD, POST');
+    expect(response.headers['access-control-allow-headers']).toBe(
+      'Authorization, Content-Type, Idempotency-Key, X-Requested-With',
+    );
+    const denied = await preflight('https://example.invalid', 'POST', 'content-type');
+    expect(denied.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it('API 응답과 404에 보안 헤더를 붙인다', async () => {
     await start();
     for (const url of ['/health/live', '/health/ready', '/nope']) {

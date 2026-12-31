@@ -4,6 +4,8 @@ export interface AppConfig {
   apiDocsEnabled: boolean;
   trustProxy: string[];
   rateLimitPerMinute: number;
+  /** Strict-Transport-Security의 max-age(초). null이면 헤더를 붙이지 않는다. */
+  hstsMaxAge: number | null;
   database: DatabaseConfig | null;
 }
 
@@ -39,6 +41,13 @@ function proxyList(value: string | undefined): string[] {
   return entries;
 }
 
+// 0은 브라우저에 저장된 정책을 지우는 값이라 허용한다.
+function hstsMaxAge(value: string | undefined): number | null {
+  if (!value) return null;
+  if (!/^\d{1,9}$/.test(value)) throw new Error('HSTS_MAX_AGE must be a number of seconds');
+  return Number(value);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const production = env.NODE_ENV === 'production';
   const corsOrigins = (env.CORS_ORIGINS ?? (production ? '' : 'http://localhost:5173'))
@@ -53,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiDocsEnabled: env.API_DOCS_ENABLED === 'true',
     trustProxy: proxyList(env.TRUST_PROXY),
     rateLimitPerMinute: positiveInt('RATE_LIMIT_PER_MINUTE', env.RATE_LIMIT_PER_MINUTE, 30),
+    hstsMaxAge: hstsMaxAge(env.HSTS_MAX_AGE),
     database: env.DATABASE_URL
       ? {
           url: env.DATABASE_URL,
