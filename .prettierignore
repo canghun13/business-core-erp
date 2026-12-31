@@ -2,6 +2,7 @@ node_modules
 dist
 coverage
 apps/api/src/generated
+apps/web/src/shared/api/schema.ts
 playwright-report
 test-results
 package-lock.json

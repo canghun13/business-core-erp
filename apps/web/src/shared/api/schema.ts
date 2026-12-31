@@ -1,0 +1,54 @@
+// 자동 생성 파일. 직접 고치지 않는다. 저장소 루트에서 `npm run api:types`로 다시 만든다.
+
+export namespace Health {
+  /**
+   * No description
+   * @tags health
+   * @name HealthControllerLive
+   * @request GET:/health/live
+   */
+  export namespace HealthControllerLive {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = {
+      status: "ok";
+    };
+  }
+
+  /**
+   * No description
+   * @tags health
+   * @name HealthControllerReady
+   * @request GET:/health/ready
+   */
+  export namespace HealthControllerReady {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = {
+      status: "ok";
+    };
+  }
+}
+
+export interface ApiEndpoints {
+  '/health/live': {
+    get: {
+      params: Health.HealthControllerLive.RequestParams;
+      query: Health.HealthControllerLive.RequestQuery;
+      body: Health.HealthControllerLive.RequestBody;
+      response: Health.HealthControllerLive.ResponseBody;
+    };
+  };
+  '/health/ready': {
+    get: {
+      params: Health.HealthControllerReady.RequestParams;
+      query: Health.HealthControllerReady.RequestQuery;
+      body: Health.HealthControllerReady.RequestBody;
+      response: Health.HealthControllerReady.ResponseBody;
+    };
+  };
+}

@@ -8,6 +8,7 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main.js",
+    "openapi": "node scripts/openapi.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node ../../scripts/jest.mjs",
     "test:db": "node ../../scripts/jest.mjs --config jest.db.config.js"

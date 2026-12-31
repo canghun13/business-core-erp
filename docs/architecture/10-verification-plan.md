@@ -270,6 +270,32 @@ Windows 11, Node 24.21.0, Fastify(NestJS 12.8), TypeScript 6.0.3. DB에 접속�
 | 잘못된 `DATABASE_URL`의 `prisma validate` | 원문 없는 오류. 변경 전 CLI 출력도 `Invalid URL`만 보였고, 원문은 오류 객체의 `input`에 있었다 |
 | Linux, CI, 실제 Docker 이미지, Render 프록시 | **미실행** |
 
+### 2026-12-31, OpenAPI 타입 생성
+
+Windows 11, Node 24.21.0, TypeScript 6.0.3, swagger-typescript-api 13.15.0. DB에 접속하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `npm run check`, E2E 2건 | 성공 |
+| 서버 응답 필드 변경, 경로 이름 변경, 생성 파일 수동 수정 | `check:api-types` 실패. 경로 변경은 다시 생성한 뒤 web 타입 검사도 실패 |
+| 성공 응답 스키마 누락 | 생성 실패 |
+| `check:api-types`를 CMD, PowerShell, bash에서 실행 | 성공 |
+| Dockerfile 빌드 단계 재현(저장소 밖) | 빌드 성공, 생성기는 설치되지 않음 |
+| `npm audit` | 26건(운영 4건)으로 변화 없음 |
+| 요청 본문·경로 매개변수가 있는 API | 저장소 밖 시험 문서로 생성 형태만 확인. 실제 API는 아직 없다 |
+| Linux, CI, 실제 Docker 이미지 | **미실행** |
+
+#### lockfile의 `chokidar` 항목
+
+| 항목 | 내용 |
+| --- | --- |
+| 지워지는 항목 | `node_modules/@nestjs/schematics/node_modules/chokidar` 6.0.1 |
+| 관계 | 같은 위치의 `@angular-devkit/core` 22.3.0이 선택 peer 의존성으로 `^6.0.0`을 요구한다. 최상위에는 `chokidar` 5.0.0이 있다 |
+| 확인 | 생성기를 추가하지 않은 이전 lockfile에서도 `npm install --package-lock-only`만으로 지워졌다(npm 11.19.0). 생성기가 원인이 아니다 |
+| 원인 | npm이 lockfile을 다시 계산하면서 중첩된 선택 peer 항목을 제거하는 것으로 **추정**한다. npm 내부 동작은 확인하지 않았다 |
+| `npm ls` | `chokidar` `invalid` 표시는 항목을 되살려도 남고 이전 lockfile에서도 같다 |
+| 조치 | 이번 변경에서는 항목을 되살렸다. 되살린 상태의 `npm ci`는 성공했다. 설치 시 주의는 [README](../../README.md#의존성-설치와-lockfile) |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -283,6 +309,10 @@ Windows 11, Node 24.21.0, Fastify(NestJS 12.8), TypeScript 6.0.3. DB에 접속�
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
 | U8 | 의존성 취약점 26건(운영 4) | 현재 사용 방식에서는 도달하지 않거나 개발 도구에 한정된다 | 미해결(상위 패키지 수정 대기) |
 | U9 | Render의 프록시 대역과 `TRUST_PROXY` 값 미확인 | 설정 전에는 모든 사용자가 분 30회를 함께 쓴다 | 공개 전 확인(V6) |
+| U10 | API 타입 생성의 Linux·CI·실제 Docker 이미지 실행 | 로컬(Windows) 결과만 있다 | 미해결. PR의 CI에서 확인 |
+| U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 시험 문서로 생성 형태만 확인했다. DTO 선언 누락은 생성 단계가 잡지 못한다 | 첫 업무 API에서 확인 |
+| U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | web이 오류 `code`를 타입 검사 없이 다룬다 | 첫 업무 API에서 결정 |
+| U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
 
 ## 3. 검사 구분
 
