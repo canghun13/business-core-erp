@@ -1,12 +1,37 @@
-import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { PrismaClient } from '../generated/prisma/client.js';
 import type { AppConfig, DatabaseConfig } from './config.js';
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
 
+function parseUrl(value: string): URL {
+  try {
+    return new URL(value);
+  } catch {
+    // Node의 Invalid URL 오류는 입력 원문(비밀번호 포함)을 출력한다. cause를 붙이지 않는다.
+    throw new Error('DATABASE_URL 형식이 올바르지 않습니다.');
+  }
+}
+
+/** 로그에 남길 원인 분류. 오류 메시지에는 계정과 주소가 있어 분류만 돌려준다. */
+export function classifyDbError(error: unknown): 'AUTHENTICATION' | 'TLS' | 'NETWORK' | 'UNKNOWN' {
+  const cause = (
+    error as { meta?: { driverAdapterError?: { cause?: { kind?: string; cause?: unknown } } } }
+  )?.meta?.driverAdapterError?.cause;
+  const detail = `${cause?.kind ?? ''} ${String(cause?.cause ?? '')}`;
+  if (/AuthenticationFailed|DatabaseAccessDenied|Access denied/i.test(detail)) {
+    return 'AUTHENTICATION';
+  }
+  if (/certificate|\bTLS\b|\bSSL\b/i.test(detail)) return 'TLS';
+  if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH/.test(detail)) {
+    return 'NETWORK';
+  }
+  return 'UNKNOWN';
+}
+
 export function poolOptions(config: DatabaseConfig) {
-  const url = new URL(config.url);
+  const url = parseUrl(config.url);
   return {
     host: url.hostname,
     port: Number(url.port || 3306),
@@ -32,6 +57,7 @@ export function createClient(options: ReturnType<typeof poolOptions>): PrismaCli
 @Injectable()
 export class Database implements OnApplicationShutdown {
   private readonly client: PrismaClient | null;
+  private readonly logger = new Logger(Database.name);
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.client = config.database ? createClient(poolOptions(config.database)) : null;
@@ -42,7 +68,8 @@ export class Database implements OnApplicationShutdown {
     try {
       await this.client.$queryRaw`SELECT 1`;
       return true;
-    } catch {
+    } catch (error) {
+      this.logger.warn({ reason: classifyDbError(error) });
       return false;
     }
   }

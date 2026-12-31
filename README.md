@@ -69,6 +69,8 @@ docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
 | `DATABASE_SSL` | `false` | TiDB는 `true` |
 | `DATABASE_POOL_SIZE` | `3` | 배포 시 `5` 이하 |
 | `API_DOCS_ENABLED` | `false` | |
+| `RATE_LIMIT_PER_MINUTE` | `30` | IP당. `/health/live` 제외 |
+| `TRUST_PROXY` | 없음(신뢰 안 함) | 프록시 주소·CIDR. 프록시 뒤에서는 설정해야 사용자별로 제한된다([04](docs/architecture/04-security-and-access.md#11-api-보안-기반)) |
 
 ### 환경 변수
 
