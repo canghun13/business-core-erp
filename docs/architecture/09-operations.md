@@ -215,79 +215,90 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 
 #### 프록시 주소와 전달 헤더 검증
 
-**2026-12-31 현재:** 1단계를 마쳤다. 31번째에 429, `X-Forwarded-For` 위조로 우회되지 않았고, 회사 PC가 제한된 동안 휴대전화 5G도 429였다. 2·3단계는 [U9](10-verification-plan.md#2-2-미해결-사항)의 **후속 독립 작업**으로 남긴다. 그때까지 `TRUST_PROXY`는 설정하지 않는다. Render 공식 문서에는 전달 헤더의 처리 방식과 인바운드 프록시 대역이 없다(2026-12-31 확인한 페이지 기준).
+**결론(2026-12-31):** 전달 구조는 한 차례 관찰했으나 신뢰 범위는 확정하지 않았다. `TRUST_PROXY`와 요청 제한 정책은 바꾸지 않는다. [U9](10-verification-plan.md#2-2-미해결-사항)는 미해결이다.
 
-금지:
+##### 관찰 결과
 
-- `Authorization`, `Cookie`, 접속 문자열, 헤더 전체, 클라이언트 IP 원문을 기록·공유하지 않는다.
-- 상시 상세 로그, 헤더를 되돌려 주는 엔드포인트를 만들지 않는다.
-- `0.0.0.0/0`, `true`, hop 수처럼 모두를 믿는 값을 쓰지 않는다. 추측한 대역을 넣지 않는다.
+임시 진단([PR #14](10-verification-plan.md#2026-12-31-render-프록시-운영-진단))으로 한 프로세스에서 14건을 봤다. 진단 코드와 환경 변수는 제거했다.
 
-**1단계: 현재 동작 확인(코드·설정 변경 없음).** 없는 경로는 DB를 조회하지 않고 요청 제한에 포함된다.
-
-1. 네트워크 A에서 1분 안에 `GET <API 주소>/api/v1/proxy-check`를 31번 보낸다. 30번은 404, 그다음은 429다.
-2. 바로 다른 공인 IP의 네트워크 B(예: 휴대전화 회선)에서 한 번 보낸다. 429면 사용자가 구분되지 않는 것이다. 404면 구분되거나 프록시 주소가 여러 개인 것이므로 반복해 확인한다.
-
-   A에서는 아래 명령을 쓴다(CMD·PowerShell·bash 공통). `429 at N retry-after S`가 나오면 S초 안에 B에서 같은 주소를 연다. 휴대전화는 Wi-Fi를 끄고 브라우저로 열어 화면의 `status`를 본다. S가 30보다 작으면 S초를 기다려 다시 실행한다.
-
-   ```text
-   node -e "(async()=>{const u='https://business-core-erp-api.onrender.com/api/v1/proxy-check';for(let i=1;i<=31;i++){const r=await fetch(u);if(r.status===429){console.log('429 at',i,'retry-after',r.headers.get('retry-after'));return}}console.log('no 429')})()"
-   ```
-
-3. 다른 사용자의 요청이 섞이면 결과가 달라지므로 공개 전에 한다. 일시, 네트워크 구분, 상태 코드만 기록한다.
-
-**2단계: 임시 진단으로 관찰.** Render 공식 문서에 전달 방식과 대역이 없어 [proxy-diagnostics.ts](../../apps/api/src/common/proxy-diagnostics.ts)를 만들었다. **배포하지 않았고 Render에서 켜지 않았다.** 확인이 끝나면 제거한다.
-
-| 항목 | 동작 |
+| 위치(소켓에 가까운 순서) | 관찰 |
 | --- | --- |
-| 실행 | 기본 꺼짐. `PROXY_DIAGNOSTICS=<실행 ID>`(영숫자·하이픈 8~64자)일 때만. 실행 ID는 비밀값이 아니며 저장소에 적지 않는다 |
-| 대상 | `GET /api/v1/proxy-check?diag=<실행 ID>&net=A` 또는 `net=B`. 요청 제한을 통과한 것만. 응답(404)과 제한은 그대로다 |
-| 기록 | 소켓과 `X-Forwarded-For`(오른쪽부터 10개, 2048자) 각 주소의 종류·IPv4/IPv6·태그, 표시값 위치, `CF-Connecting-IP`·`True-Client-IP`·`X-Real-IP`의 존재와 같은 위치, `Forwarded` 존재 |
-| 남기지 않음 | 공인·사설·loopback을 포함한 **모든 주소 원문**, 헤더 값, 전체 URL, 실행 ID, 인증 헤더, 쿠키 |
-| 태그 | 프로세스마다 만드는 임의 키의 HMAC 앞 16자리. **`process` 값이 같은 줄끼리만 비교한다.** 재배포·재시작·절전 복귀 뒤의 태그는 비교하지 않는다 |
-| 상한 | 프로세스당 50줄 |
+| 소켓 | IPv4 loopback. 모든 요청이 같음 |
+| XFF 1 | 사설 IPv4. 요청마다 다름 |
+| XFF 2 | Cloudflare 게시 대역 IPv4. 요청마다 다름 |
+| XFF 3 | 공인 IPv4. 클라이언트 후보 |
+| XFF 4 | 위조해 보낸 표시값(위조 요청만). 왼쪽에 그대로 남음 |
 
-종류는 `loopback`, `linklocal`, `private`, `cgnat`, [`cloudflare`](https://www.cloudflare.com/ips/)(2026-12-31 게시 목록), `public`, `marker`(`203.0.113.7`), `probe`(`198.51.100.9`), `invalid`다. **분류는 관찰용이며 어떤 주소도 자동으로 신뢰하지 않는다.**
-
-절차:
-
-1. 진단 코드를 `main`에 병합하고 그 커밋의 CI 성공과 배포를 확인한다.
-2. **사전 승인 후** Dashboard의 Environment에 `PROXY_DIAGNOSTICS`를 넣고 저장해 다시 배포한다. render.yaml에는 적지 않는다.
-3. 회사 PC에서 실행한다(10건, CMD·PowerShell·bash 공통). 상태 코드를 적어 둔다. 앞단이 위조 헤더를 거부하면 404가 아닌 코드가 나온다.
-
-   ```text
-   node scripts/proxy-probe.mjs https://business-core-erp-api.onrender.com <실행 ID> A
-   ```
-
-4. 바로 휴대전화(Wi-Fi 끔) 브라우저에서 `https://business-core-erp-api.onrender.com/api/v1/proxy-check?net=B&diag=<실행 ID>`를 세 번 연다. 휴대전화에서는 헤더를 붙일 수 없다.
-5. Render Logs에서 `"diag":"proxy"` 줄만 본다. 로그 원문은 저장소·채팅에 붙이지 않고 판정만 공유한다.
-6. 시간을 두고 재배포한 뒤 3~5를 한 번 더 한다. 프로세스 사이에서는 태그가 아니라 **위치와 종류의 구조**를 비교한다.
-
-판정:
-
-| 관찰(같은 `process`) | 해석 |
+| 헤더 | 관찰 |
 | --- | --- |
-| 어떤 위치의 태그가 A 안에서는 같고 B와 다름 | 그 위치가 **클라이언트 위치의 후보**다. 확정이 아니며 신뢰 근거도 아니다. IPv4·IPv6 차이, 통신사 NAT, 프록시 분산으로도 달라진다 |
-| 표시값이 남고 그 오른쪽 구조가 매번 같음 | 앞단이 값을 덧붙이는 구조로 보인다. 오른쪽의 항목과 소켓이 프록시 후보다 |
-| 표시값이 없음 | 앞단이 헤더를 덮어쓰거나 지운다. 2단계를 다시 해석한다 |
-| 클라이언트 IP 헤더의 종류가 `probe` | 위조한 헤더가 그대로 전달된다. 그 헤더를 식별에 쓰지 않는다 |
-| 위치·종류가 실행마다 다름, 또는 중간에 `public` | **범위를 확정할 수 없다.** 설정하지 않는다 |
+| `CF-Connecting-IP` | 14건 모두 XFF 3과 일치. 클라이언트가 위조해 보낸 요청은 앱에 오기 전에 **403** |
+| `True-Client-IP` | XFF 3과 일치. 위조해 보낸 값은 XFF 3의 값으로 바뀜 |
+| `X-Real-IP` | 위조해 보낸 값이 앱에 전달되지 않음 |
+| `Forwarded` | 위조해 보낸 값이 **그대로 전달됨**. 쓰지 않는다 |
 
-**신뢰 근거는 관찰과 별개다.** 후보 대역이 Render(또는 앞단 사업자)의 통제 아래 있다는 문서나 답변이 있어야 3단계로 간다. 특히 `cloudflare` 대역을 신뢰하면 Cloudflare를 거쳐 호출하는 제3자의 위조 값을 믿게 될 수 있고(추론), `private` 대역을 신뢰하면 같은 사설망의 서비스도 신뢰한다. 근거가 없으면 설정하지 않고 U9를 미해결로 둔다.
+##### 공식 근거
 
-끄기와 제거:
+| 근거 | 내용 |
+| --- | --- |
+| [Cloudflare HTTP 헤더](https://developers.cloudflare.com/fundamentals/reference/http-headers/) | `CF-Connecting-IP`는 Cloudflare에 접속한 클라이언트 IP다. XFF는 뒤에 덧붙이며, 클라이언트가 넣은 항목은 믿을 수 없다 |
+| 같은 문서, Workers | 다른 zone으로 가는 Worker 요청의 `CF-Connecting-IP`는 고정 주소 `2a06:98c0:3600::103`이다. 같은 zone의 값은 Worker가 바꿀 수 있다 |
+| [Cloudflare 오류 1000](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1000/) | 요청에 `CF-Connecting-IP`가 있으면 차단 원인이 된다(상태 코드는 적혀 있지 않음) |
+| [True-Client-IP](https://developers.cloudflare.com/network/true-client-ip-header/) | Enterprise 기능이다. 클라이언트가 보낸 값의 처리는 적혀 있지 않다 |
+| [Pseudo IPv4](https://developers.cloudflare.com/network/pseudo-ipv4/) | 덮어쓰기 설정이면 IPv6 클라이언트의 `CF-Connecting-IP`가 가짜 IPv4가 된다 |
+| [Render DDoS](https://render.com/docs/ddos-protection) | Cloudflare를 뒤에서 사용한다. **모든 요청이 거친다거나 어떤 헤더를 전달한다는 설명은 없다** |
+| [Render Free](https://render.com/docs/free) | Free 웹 서비스는 사설망 요청을 **받을 수 없다** |
 
-1. 관찰이 끝나면 바로 Dashboard에서 `PROXY_DIAGNOSTICS`를 지우고 다시 배포한다. 같은 요청에 새 진단 줄이 없는지 확인한다.
-2. 후속 PR에서 `proxy-diagnostics.ts`, 그 테스트, `config.ts`·`app.ts`의 연결, [proxy-probe.mjs](../../scripts/proxy-probe.mjs)를 지운다.
+##### 신뢰 설정별 Fastify 동작
 
-영향: DB를 조회하지 않고 의존성을 더하지 않는다. 배포와 환경 변수 변경 때마다 무료 빌드 시간을 쓸 수 있고 요청 제한 횟수가 초기화된다. 로컬과 다른 Docker 호스팅에서도 같은 환경 변수로 동작한다.
+설치된 Fastify 5.12.10에 관찰한 구조를 문서용 주소로 재현했다. 같은 클라이언트의 요청 3건이다.
 
-**3단계: 적용과 확인.** 위의 신뢰 근거가 있는 대역만 `TRUST_PROXY`에 넣는다(사전 확인). 그다음 아래를 모두 통과해야 유지한다.
+| `TRUST_PROXY` | `request.ip` | 결과 |
+| --- | --- | --- |
+| 미설정(현재) | 셋 다 loopback | 모두가 한도를 함께 씀 |
+| `loopback` | 요청마다 다른 사설 주소 | **제한이 사실상 사라짐** |
+| `loopback,uniquelocal` | 요청마다 다른 Cloudflare 주소 | **제한이 사실상 사라짐** |
+| `loopback,uniquelocal,<Cloudflare 대역>` | 셋 다 클라이언트 주소, 앞의 위조 값 무시 | 동작하지만 아래 이유로 채택하지 않음 |
+
+**일부만 신뢰하는 설정은 미설정보다 나쁘다.** 마지막 방식은 사설 대역 전체를 믿어야 하고, 변하는 Cloudflare 대역 목록을 관리해야 하며, Render가 그 구조를 보증하지 않는다. hop 수 방식은 설치된 Fastify가 지원하지 않는다.
+
+##### 권장 방안 (미구현)
+
+앞단이 덮어쓰는 **단일 헤더**를 설정으로 지정해 요청 제한의 키로 쓴다. 구현하려면 ADR과 승인이 필요하다.
+
+| 항목 | 설계 |
+| --- | --- |
+| 설정 | 헤더 이름과, 그 헤더를 읽을 소켓 주소를 환경 변수로 받는다. 기본은 둘 다 없음(현재 동작). Render 후보 값은 `cf-connecting-ip`, `loopback` |
+| 조건 | 소켓 주소가 지정 범위이고 값이 주소 하나일 때만. 그 밖에는 소켓 주소를 쓴다(한도를 함께 쓰는 쪽으로 실패) |
+| 키 | 기존 규칙. IPv4는 주소, IPv6은 /64 |
+| 거부 | 이름이 `x-forwarded-for`, `forwarded`이거나 소켓 범위가 없는 설정은 기동 실패 |
+| 다른 호스팅 | 설정하지 않으면 `TRUST_PROXY` 방식 그대로다. 앞단이 헤더를 덮어쓰지 않는 서버에서 켜면 위조로 우회된다 |
+
+채택 전 조건:
+
+1. Render에 아래를 문의해 답을 받는다(식별 정보 없이 물을 수 있다).
+   - Free 웹 서비스의 모든 공개 요청(`onrender.com`, 사용자 도메인)이 Cloudflare를 거치는가
+   - 앱에 도달하는 `CF-Connecting-IP`는 항상 앞단이 정하며 클라이언트 값이 남지 않는가
+   - 앱의 접속 주소가 loopback인 것은 유지되는 구조인가
+2. 배포한 뒤 아래 3단계 방식의 위조 방어 검사를 통과한다.
+
+답을 받지 못하면 현재 설정을 유지한다. 남는 위험: 유료 플랜이나 같은 작업 공간의 다른 서비스가 생기면 사설망에서 헤더를 만들 수 있으므로 다시 검토한다. 구조가 바뀌어 헤더가 사라지면 한도 공유로 돌아간다.
+
+##### 현재 동작 확인 (코드·설정 변경 없음)
+
+없는 경로는 DB를 조회하지 않고 요청 제한에 포함된다. 네트워크 A에서 아래 명령을 실행한다(CMD·PowerShell·bash 공통).
+
+```text
+node -e "(async()=>{const u='https://business-core-erp-api.onrender.com/api/v1/proxy-check';for(let i=1;i<=31;i++){const r=await fetch(u);if(r.status===429){console.log('429 at',i,'retry-after',r.headers.get('retry-after'));return}}console.log('no 429')})()"
+```
+
+`429 at N retry-after S`가 나오면 S초 안에 다른 공인 IP의 네트워크 B(휴대전화, Wi-Fi 끔)에서 같은 주소를 연다. 화면의 `status`가 429면 구분되지 않는 것이다. S가 30보다 작으면 S초를 기다려 다시 한다.
+
+##### 설정을 바꾼 뒤의 확인
 
 - 네트워크 A가 429가 된 상태에서도 B는 404다.
-- A에서 `X-Forwarded-For`를 요청마다 다르게 위조해도 429가 유지된다. 사설·Cloudflare 대역의 주소를 끼워 넣어도 같다.
+- A에서 `X-Forwarded-For`, 식별에 쓰는 헤더를 요청마다 다르게 위조해도 429가 유지되거나 요청이 거부된다.
 
-하나라도 실패하면 변수를 지우고 원인을 다시 확인한다. 결과와 대역의 근거, 확인 일자를 [10](10-verification-plan.md)에 남긴다.
+하나라도 실패하면 설정을 지우고 원인을 다시 확인한다. 금지: 모두를 믿는 값(`true`, `/0`, hop 수), 추측한 대역, IP·인증 헤더·쿠키의 기록, 상시 상세 로그.
 
 #### 다른 Docker 호스팅으로 이전
 

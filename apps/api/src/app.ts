@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
@@ -12,7 +11,6 @@ import {
   type GuardResponse,
 } from './common/http-security.js';
 import { ProblemFilter } from './common/problem.filter.js';
-import { createProxyDiagnostics } from './common/proxy-diagnostics.js';
 
 export function buildOpenApi(app: NestFastifyApplication): OpenAPIObject {
   const options = new DocumentBuilder().setTitle('Business Core ERP API').setVersion('1').build();
@@ -45,10 +43,6 @@ export async function createApp(config: AppConfig): Promise<NestFastifyApplicati
     credentials: true,
     exposedHeaders: ['Retry-After'],
   });
-  const logger = new Logger('ProxyDiagnostics');
-  const diagnose = config.proxyDiagnosticsRunId
-    ? createProxyDiagnostics(config.proxyDiagnosticsRunId, (line) => logger.log(line))
-    : null;
   // CORS 다음에 등록해 429 응답에도 CORS 헤더가 붙게 한다.
   app
     .getHttpAdapter()
@@ -59,8 +53,6 @@ export async function createApp(config: AppConfig): Promise<NestFastifyApplicati
         if (value !== undefined) reply.raw.setHeader(name, value);
       }
       if (guard(request, reply.raw)) reply.hijack();
-      // 제한을 통과한 요청만 본다. 요청과 응답은 바꾸지 않는다.
-      else diagnose?.(request.raw);
       done();
     });
   app.enableShutdownHooks();
