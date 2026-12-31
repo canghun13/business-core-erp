@@ -148,7 +148,7 @@ npm run test:db
 sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 ```
 
-주입한 환경 변수는 `apps/api/.env`의 값보다 우선한다. 집·회사 간 실제 파일 공유와 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
+주입한 환경 변수는 `apps/api/.env`의 값보다 우선하도록 구현돼 있으나, 실제 주입 환경에서의 우선순위는 아직 검증하지 않았다. 암호화 파일 주입은 집 PC에서만 확인했고([검증 기록](docs/architecture/10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)), 회사 PC에서의 사용과 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
 
 ## 문서
 
