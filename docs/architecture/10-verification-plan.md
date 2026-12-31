@@ -329,6 +329,27 @@ Windows 11, Node 24.21.0. **Render 서비스를 만들거나 배포하지 않았
 
 같은 날 `main`(8658a94)의 `pages-build`·`pages-deploy` 성공(GitHub API)과 공개 주소의 루트 200, 깊은 경로 404 상태를 확인했다. 브라우저 화면·새로고침은 확인하지 않았다.
 
+### 2026-12-31, Render 공개 환경 보안 검증
+
+대상 `https://business-core-erp-api.onrender.com`, 한 네트워크에서 순차 요청 약 50건(04:13~04:15 UTC). DB를 쓰는 `/health/ready`는 호출하지 않았고 공인 IP를 조회·기록하지 않았다. 배포된 커밋은 Dashboard에서 확인하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| HTTP 접속 | 301로 HTTPS 이동 |
+| 허용 Origin `https://canghun13.github.io` | `Access-Control-Allow-Origin` 일치, `Retry-After` 노출 |
+| 비허용 Origin(`https://example.invalid`), 그 preflight | `Access-Control-Allow-Origin` 없음(preflight 상태는 204) |
+| 허용 Origin의 preflight | 204, 메서드 `GET,HEAD,POST` |
+| 보안 헤더(200·404·429) | `nosniff`, `DENY`, `no-referrer`, API용 CSP, `no-store` |
+| `/api/docs` | 404(문서 화면 꺼짐) |
+| `Strict-Transport-Security` | **없음** |
+| preflight의 보안 헤더 | **없음**(CORS 처리에서 응답이 끝남) |
+| 요청 제한(`TRUST_PROXY` 미설정) | 새 창에서 31번째 429, `Retry-After` 있음 |
+| 서로 다른 `X-Forwarded-For` 위조 5회 | 모두 429. 우회 안 됨 |
+| 429 상태의 preflight, `/health/live` | 204, 200(제한 대상 아님) |
+| 다른 네트워크 구분(사용자 확인): 회사 PC에서 31번째 429, 제한 시간 안에 휴대전화 5G에서 요청 | **5G도 429. 두 네트워크가 제한을 함께 씀** |
+
+판정: `TRUST_PROXY` 미설정 상태에서 **서로 다른 네트워크의 요청 제한이 공유된다**(2026-12-31 확인). 추정: 앱이 Render 프록시의 주소를 접속 주소로 보기 때문이다. 앱이 보는 주소, 전달 헤더의 구조, 신뢰할 범위는 확인하지 않았다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -341,18 +362,20 @@ Windows 11, Node 24.21.0. **Render 서비스를 만들거나 배포하지 않았
 | U6 | 회사 PC에 `erp_dev`·`erp_migrate` 인증정보가 없고 `.env`는 root다 | TiDB 통합 검증을 할 수 없고, `npm run test:db`가 root로 실행된다 | 미해결 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
 | U8 | 의존성 취약점 26건(운영 4) | 현재 사용 방식에서는 도달하지 않거나 개발 도구에 한정된다 | 미해결(상위 패키지 수정 대기) |
-| U9 | Render의 프록시 대역과 `TRUST_PROXY` 값 미확인 | 설정 전에는 모든 사용자가 분 30회를 함께 쓴다 | 공개 전 확인(V6) |
+| U9 | Render의 프록시 대역과 `TRUST_PROXY` 값 미확인 | **확인됨:** 설정 전에는 서로 다른 네트워크가 분 30회를 함께 쓴다(2026-12-31). 한 사용자가 한도를 채우면 다른 사용자도 429를 받는다 | 미해결. 후속 독립 작업에서 [임시 프록시 진단](09-operations.md#프록시-주소와-전달-헤더-검증)으로 실제 신뢰 범위를 확인한다. 로그인 구현·공개 전 해결(V6) |
 | U10 | API 타입 생성의 Linux·CI·실제 Docker 이미지 실행 | 로컬(Windows) 결과만 있다 | 미해결. PR의 CI에서 확인 |
 | U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 시험 문서로 생성 형태만 확인했다. DTO 선언 누락은 생성 단계가 잡지 못한다 | 첫 업무 API에서 확인 |
 | U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | web이 오류 `code`를 타입 검사 없이 다룬다 | 첫 업무 API에서 결정 |
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
 | U14 | GitHub Pages 실제 화면 | 워크플로와 배포는 성공했고 상태 코드만 확인했다 | 브라우저의 하위 경로·새로고침 확인 필요 |
 | U15 | web의 meta CSP 미적용 | Pages는 응답 헤더를 설정할 수 없다([04](04-security-and-access.md#8-xss) 설계) | 미해결(V5) |
-| U16 | Render 실제 배포 | 서비스를 만들지 않았다. 빌드 시간, 콜드 스타트, 자원, `checksPass`, Manual Deploy·최초 생성의 검사 확인 여부 | 미실행(V6) |
-| U17 | Render에서 요청 제한이 사용자별로 동작하지 않음 | `TRUST_PROXY` 미설정. [검증 절차](09-operations.md#프록시-주소와-전달-헤더-검증)는 정했고 실행하지 않았다 | 미해결. 로그인 구현 전 해결 |
+| U16 | Render 배포 동작 | 서비스는 응답한다. 빌드 시간, 콜드 스타트, 자원, `checksPass`, Manual Deploy·최초 생성의 검사 확인 여부, Auto Sync 설정 | 미확인(V6) |
+| U17 | (U9와 중복) | U9와 같은 문제를 따로 등록했다 | U9로 통합 |
 | U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |
 | U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
 | U20 | 절전 복귀 안내 화면 미구현 | 첫 요청에 약 1분이 걸린다(문서 확인). [09](09-operations.md#5-요청-제한-시작값)의 안내 화면 설계만 있다 | 미구현. API 연동 때 구현·확인 |
+| U21 | 공개 API에 HSTS 없음 | [04](04-security-and-access.md#11-api-보안-기반)는 TLS 종단 프록시에서 설정하는 설계인데 Render에서는 그 프록시를 설정하지 않는다. HTTP는 301로 이동한다 | 미해결. 앱에서 붙일지 결정 필요 |
+| U22 | preflight 응답에 보안 헤더 없음, 허용 메서드 `GET,HEAD,POST` | 본문 없는 204라 영향은 낮다. `PUT`·`PATCH`·`DELETE` API를 만들면 교차 origin에서 차단된다 | 업무 API 추가 때 정함 |
 
 ## 3. 검사 구분
 

@@ -13,7 +13,7 @@ Multi-tenant ERP system for small and medium-sized businesses
 | api | NestJS 12.8 (Fastify) · Prisma 7.10.1 (`mysql`, MariaDB 어댑터) · OpenAPI |
 | 품질 | Jest 30.5.2 · Playwright 1.66.1 · ESLint 10.17 · Prettier 3.10 |
 
-배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다. web은 [GitHub Pages](#github-pages-배포)에 배포했다. API는 [Render 설정](#render-배포)만 준비했고 서비스는 아직 만들지 않았다. API와 DB를 쓰는 공개 시연은 아직 없다.
+배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다. web은 [GitHub Pages](#github-pages-배포)에 배포했다. API는 [Render](#render-배포)의 `https://business-core-erp-api.onrender.com`에서 응답한다. 업무 기능이 있는 공개 시연은 아직 없다.
 
 ## 실행
 

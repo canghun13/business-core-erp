@@ -122,7 +122,7 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 
 - `X-Forwarded-For`는 `TRUST_PROXY`에 적은 주소·CIDR에서 온 요청만 믿는다. 기본값은 비어 있어 아무것도 믿지 않는다.
 - `true`, hop 수, `/0`은 기동 시 거부한다. 설치된 Fastify는 hop 수 방식을 아무것도 신뢰하지 않는 것으로 처리한다.
-- **프록시 뒤에서 비워 두면 모든 사용자가 프록시 주소 하나로 묶여 제한을 함께 쓴다.** 우회는 안 되지만 공개 전에 설정해야 한다.
+- **프록시 뒤에서 비워 두면 모든 사용자가 프록시 주소 하나로 묶여 제한을 함께 쓴다.** 우회는 안 되지만 공개 전에 설정해야 한다. Render 배포에서 서로 다른 네트워크가 제한을 함께 쓰는 것을 확인했다([10](10-verification-plan.md) U9).
 - Docker 호스트의 리버스 프록시는 보통 `loopback` 또는 `uniquelocal`이다. 프록시를 거치지 않는 접속이 가능한 서버에서는 그 대역을 신뢰하지 않는다. Render의 프록시 대역은 **확인하지 않았다**([10](10-verification-plan.md) V6).
 
 ### 응답 헤더
@@ -134,6 +134,8 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 | `Referrer-Policy` | `no-referrer` |
 | `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'`. Swagger UI(`/api/docs`)만 같은 origin 자원, 인라인 스타일, `data:` 이미지를 허용 |
 | `Cache-Control` | `no-store`(Swagger UI 제외) |
+
+CORS preflight(`OPTIONS`) 응답은 CORS 처리에서 끝나므로 위 헤더가 붙지 않는다(본문 없는 204).
 
 `Strict-Transport-Security`는 API가 TLS를 종단하지 않으므로 붙이지 않는다. 자체 서버에서는 TLS를 종단하는 프록시에서 설정한다. web(Pages)의 meta CSP는 8절의 설계이며 아직 적용하지 않았다(V5).
 
