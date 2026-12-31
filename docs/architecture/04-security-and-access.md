@@ -99,7 +99,7 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 | `@scarf/scarf` | **거부** | 설치 통계를 외부로 전송. `swagger-ui-dist`의 의존성 |
 | `@parcel/watcher` | 거부 | `build_from_source`일 때만 소스 빌드. 배포된 바이너리를 쓰므로 불필요 |
 
-- `npm audit fix --force`를 쓰지 않는다. 취약점은 건수가 아니라 취약 코드에 도달하는지로 판단하고, 결과와 재검토 조건을 [10](10-verification-plan.md#2026-12-31-의존성-보안-검토)에 남긴다.
+- `npm audit fix --force`를 쓰지 않는다. 취약점은 건수가 아니라 취약 코드에 도달하는지로 판단하고, 결과와 재검토 조건을 [10](10-verification-plan.md#2026-12-31-의존성-보안-재검토u8)에 남긴다.
 
 ## 11. API 보안 기반
 
