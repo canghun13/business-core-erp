@@ -80,7 +80,7 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 
 - 로그인 실패 메시지는 계정 존재 여부를 드러내지 않는다. 계정·IP 단위 제한을 둔다([09](09-operations.md)).
 - 로그에 비밀번호, 토큰, 쿠키, `Authorization`, 연결 문자열을 남기지 않는다.
-- 비밀값은 환경 변수와 GitHub Actions secrets로만 주입한다. `VITE_*` 변수는 공개 번들에 포함되므로 비밀을 넣지 않는다.
+- 비밀값은 환경 변수와 GitHub Actions secrets로만 주입한다. PC 간 공유는 SOPS + age 암호화 파일을 쓴다([09](09-operations.md#11-인증정보와-db-계정)). `VITE_*` 변수는 공개 번들에 포함되므로 비밀을 넣지 않는다.
 - 실행 환경(집·회사·Render)마다 JWT 키를 분리한다.
 - DB가 하나이므로 로컬에서 만든 계정·세션이 공개 환경에도 존재한다. 개발용 계정에도 약한 비밀번호를 쓰지 않는다.
 - 환경별 세션 정책은 **인증 상세 설계에서 확정**한다([10](10-verification-plan.md#2-2-미해결-사항) U2).

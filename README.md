@@ -61,7 +61,7 @@ docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
 | `PORT` | `3000` | 호스팅이 지정하면 그 값을 쓴다 |
 | `NODE_OPTIONS` | `--max-old-space-size=384` | 512MB 인스턴스 기준. 메모리에 맞게 바꾼다 |
 | `CORS_ORIGINS` | 없음(모두 거부) | web의 정확한 origin |
-| `DATABASE_URL` | 없음 | 비밀값. 런타임(DML) 계정 |
+| `DATABASE_URL` | 없음 | 비밀값. 런타임 계정(`erp_app`) |
 | `DATABASE_SSL` | `false` | TiDB는 `true` |
 | `DATABASE_POOL_SIZE` | `3` | 배포 시 `5` 이하 |
 | `API_DOCS_ENABLED` | `false` | |
@@ -84,7 +84,22 @@ DB 통합 테스트는 접속 정보를 `apps/api/.env`(또는 셸 환경 변수
 npm run test:db
 ```
 
-현재 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+현재 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 개발 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+
+### 인증정보
+
+공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). 이 저장소에는 넣지 않는다.
+
+1. SOPS와 age를 설치한다. Windows는 `winget install SecretsOPerationS.SOPS`, `winget install FiloSottile.age` 후 터미널을 새로 연다.
+2. PC마다 키를 한 번 만든다. CMD 예: `mkdir "%APPDATA%\sops\age"` 후 `age-keygen -o "%APPDATA%\sops\age\keys.txt"`. 폴더나 키가 이미 있으면 그대로 쓴다.
+3. 공개키만 `erp-secrets`의 `.sops.yaml` 수신자로 등록한다. 개인키는 옮기지 않는다.
+4. 복호화한 파일을 만들지 않고 환경 변수로 주입해 실행한다.
+
+```text
+sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
+```
+
+주입한 환경 변수는 `apps/api/.env`의 값보다 우선한다. 집·회사 간 실제 파일 공유와 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
 
 ## 문서
 
@@ -111,5 +126,6 @@ npm run test:db
 | [ADR-0004](docs/adr/0004-transactions-and-idempotency.md) | 트랜잭션과 멱등성 |
 | [ADR-0005](docs/adr/0005-money-and-costing.md) | 금액과 원가 |
 | [ADR-0006](docs/adr/0006-free-hosting-and-environments.md) | 무료 호스팅과 환경 |
+| [ADR-0007](docs/adr/0007-credential-management-sops-age.md) | 인증정보 관리와 DB 계정 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.
