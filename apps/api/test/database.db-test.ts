@@ -9,12 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/common/config.js';
 import { createClient, poolOptions } from '../src/common/database.js';
+import { assertDevAccount } from './db-account.js';
 
 const envFile = fileURLToPath(new URL('../.env', import.meta.url));
 const fileEnv = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
 const config = loadConfig({ ...fileEnv, ...process.env, NODE_ENV: 'test' });
 if (!config.database) throw new Error('DATABASE_URL이 필요합니다.');
 const database = config.database;
+assertDevAccount(database.url);
 const options = poolOptions(database);
 
 type Client = ReturnType<typeof createClient>;
