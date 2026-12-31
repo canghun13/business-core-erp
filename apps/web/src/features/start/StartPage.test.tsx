@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { env } from '../../shared/env';
 import { StartPage } from './StartPage';
 
@@ -47,10 +47,17 @@ describe('StartPage', () => {
     }
   });
 
-  it('API에 연결할 수 없으면 다시 시도를 제공한다', async () => {
+  it('일시적 실패 중에는 안내를 유지하고 오류를 표시하지 않는다', async () => {
     renderWithFetch(async () => {
-      throw new Error('network');
+      throw new TypeError('network');
     });
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    expect(screen.getByText(/API 확인 중/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
+  it('기다려도 낫지 않는 실패는 다시 시도를 제공한다', async () => {
+    renderWithFetch(async () => ({ ok: false, status: 500 }));
     expect(await screen.findByText('API에 연결할 수 없습니다.')).toBeTruthy();
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
   });
