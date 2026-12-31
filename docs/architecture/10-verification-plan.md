@@ -311,6 +311,24 @@ Windows 11, Node 24.21.0. **GitHub에서 워크플로를 실행하지 않았고 
 | 배포 건너뛰기 셸 단계(임시 저장소) | 최신이면 배포, 문서만 새로우면 배포, 코드가 새로우면 건너뜀 |
 | Linux, CI, 실제 Pages, meta CSP(V5) | **미실행** |
 
+### 2026-12-31, Render 배포 기반
+
+Windows 11, Node 24.21.0. **Render 서비스를 만들거나 배포하지 않았고 DB에 접속하지 않았다.** 로컬 `apps/api/.env`에서 DB 리전 이름만 읽었다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `render.yaml`을 Render 공식 JSON Schema로 검증, 잘못된 값 거부 | 성공 |
+| 배포 필터와 `.dockerignore` 허용 목록 대조 | 누락 없음(빌드 파일 2개 추가) |
+| `npm run check`, 기존 E2E 2건 | 성공 |
+| Dockerfile의 프로덕션 설치 단계를 `.env` 없는 임시 폴더에 재현(Windows), `PORT=10000` 기동 | `live` 200(GET·HEAD), 비loopback 주소 접속 200 |
+| DB 미설정 / 접속 불가 더미 DB | 둘 다 `live` 200, `ready` 503. 접속 불가는 로그 `reason: 'NETWORK'` |
+| CORS | `https://canghun13.github.io`만 허용. `/api/docs` 404 |
+| 비밀값 노출(더미 비밀번호, 잘못된 URL 포함) | 응답·로그에 없음 |
+| Docker 빌드·컨테이너 기동·`SIGTERM` 종료 | **로컬 미실행**(Docker 없음, Windows는 `SIGTERM` 확인 불가). `main`(8658a94)의 CI `image` 작업은 성공. 이번 변경은 이미지 입력 파일을 바꾸지 않았다 |
+| Render의 Blueprint·`checksPass`·절전·Rollback 동작 | 문서 확인만 |
+
+같은 날 `main`(8658a94)의 `pages-build`·`pages-deploy` 성공(GitHub API)과 공개 주소의 루트 200, 깊은 경로 404 상태를 확인했다. 브라우저 화면·새로고침은 확인하지 않았다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -328,8 +346,13 @@ Windows 11, Node 24.21.0. **GitHub에서 워크플로를 실행하지 않았고 
 | U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 시험 문서로 생성 형태만 확인했다. DTO 선언 누락은 생성 단계가 잡지 못한다 | 첫 업무 API에서 확인 |
 | U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | web이 오류 `code`를 타입 검사 없이 다룬다 | 첫 업무 API에서 결정 |
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
-| U14 | GitHub Pages 워크플로 실행과 실제 배포 | 하위 경로·`404.html`은 로컬 모사 서버로만 확인했다 | 미실행. Pages Source 설정 후 첫 `main` 배포에서 확인 |
+| U14 | GitHub Pages 실제 화면 | 워크플로와 배포는 성공했고 상태 코드만 확인했다 | 브라우저의 하위 경로·새로고침 확인 필요 |
 | U15 | web의 meta CSP 미적용 | Pages는 응답 헤더를 설정할 수 없다([04](04-security-and-access.md#8-xss) 설계) | 미해결(V5) |
+| U16 | Render 실제 배포 | 서비스를 만들지 않았다. 빌드 시간, 콜드 스타트, 자원, `checksPass`, Manual Deploy·최초 생성의 검사 확인 여부 | 미실행(V6) |
+| U17 | Render에서 요청 제한이 사용자별로 동작하지 않음 | `TRUST_PROXY` 미설정. [검증 절차](09-operations.md#프록시-주소와-전달-헤더-검증)는 정했고 실행하지 않았다 | 미해결. 로그인 구현 전 해결 |
+| U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |
+| U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
+| U20 | 절전 복귀 안내 화면 미구현 | 첫 요청에 약 1분이 걸린다(문서 확인). [09](09-operations.md#5-요청-제한-시작값)의 안내 화면 설계만 있다 | 미구현. API 연동 때 구현·확인 |
 
 ## 3. 검사 구분
 
