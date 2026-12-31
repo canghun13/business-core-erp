@@ -47,5 +47,12 @@
   "overrides": {
     "effect": "3.22.5",
     "mysql2": "3.27.0"
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "@swc/core@1.16.32": true,
+    "@scarf/scarf": false,
+    "@parcel/watcher": false
   }
 }
