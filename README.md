@@ -38,11 +38,15 @@ npm run dev
 | `npm run test:db` | DB 통합 테스트(명시 실행) |
 | `npm run e2e:install` | Playwright Chromium 설치(최초 1회) |
 | `npm run test:e2e` | 빌드 후 Playwright. 3000·4173 포트가 비어 있어야 한다 |
-| `npm run check` | 형식, lint, 타입, 빌드, 테스트 |
+| `npm run check:docs` | Markdown 내부 링크와 앵커 |
+| `npm run test:ci-scope` | CI 검사 범위 판별 |
+| `npm run check` | 형식, 문서, 검사 범위 판별, lint, 타입, 빌드, 테스트 |
 
 ### CI
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 이 검사가 통과하면 API 이미지를 빌드해 런타임 의존성, 비루트 실행, 512MB·0.1 CPU에서의 기동·health 응답·정상 종료를 확인한다. 이미지는 게시하지 않는다. 같은 브랜치의 이전 실행은 취소하고, 작업별 실행 시간은 15분·10분으로 제한한다.
+[.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 이 검사가 통과하면 API 이미지를 빌드해 런타임 의존성, 비루트 실행, 512MB·0.1 CPU에서의 기동·health 응답·정상 종료를 확인한다. 이미지는 게시하지 않는다. 같은 PR의 이전 실행은 취소하고, `main` 푸시는 커밋마다 끝까지 실행한다. 작업별 실행 시간은 15분·10분으로 제한한다.
+
+**문서만 바꾼 경우**(저장소 루트와 `docs/` 아래의 `.md`만) `check` 작업은 판별 테스트와 문서 링크 검사만 하고 `image` 작업은 건너뛴다. PR은 PR 전체의 변경으로, `main` 푸시는 직전 커밋과의 차이로 판별한다. 그 밖의 파일이 하나라도 있거나 판별하지 못하면 전체를 검사한다([ci-scope.mjs](scripts/ci-scope.mjs)). Markdown은 Prettier 대상이 아니다.
 
 ### API 컨테이너
 
