@@ -530,6 +530,38 @@ Windows 11, Node 24.21.0, npm 11.19.0, Playwright 1.66.1(Chromium). 운영 API�
 
 **배포 후 확인:** 15분 넘게 요청이 없는 상태에서 Pages에 접속해, 안내가 유지되다 "API 정상"이 되기까지의 시간과 브라우저 개발자 도구의 `/health/live` 응답(상태, `x-render-routing`, CORS 헤더)을 시도별로 기록한다.
 
+### 2026-12-31, 의존성 override 적용(U8)
+
+Windows 11, Node 24.21.0, npm 11.19.0. [재검토](#2026-12-31-의존성-보안-재검토u8)의 1~3순위 조합을 적용했다. 근거와 관리 방법은 [04](04-security-and-access.md#버전-override)에 있다. 운영 API를 호출하지 않았고 DB에 접속하지 않았다.
+
+| 패키지 | 이전 | 적용 |
+| --- | --- | --- |
+| `@fastify/static`의 `glob` | 14.0.9 | 15.0.20 |
+| `@nestjs/cli`의 `minimatch` | 11.0.10 | 11.0.31(최상위 사본 공유) |
+| `parse5` | 7.3.0 | 8.1.1 |
+| 함께 바뀐 것 | `entities` 6.0.1, `path-scurry` 3.0.3 | 9.0.0, 4.1.8. `lru-cache` 중첩 사본 제거, `minipass`는 개발 전용이 됨 |
+
+| `npm audit` | 적용 전 | 적용 후 | 앞선 조합 시험 |
+| --- | --- | --- | --- |
+| 전체 | 26 (중간 22, 높음 4) | 18 (중간 18, 높음 0) | 18, 높음 0 |
+| 운영(`--omit=dev`) | 4 (중간 4) | **0** | 0 |
+
+남은 18건은 모두 개발 전용 Jest 계열(`glob` 10.5.0·13.0.7, `minimatch` 9.0.9·10.2.6)이다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `npm ci`, `npm ls` | 성공, override 반영·누락 없음. `npm ls --all`의 `chokidar` `invalid`는 [기존 상태](#lockfile의-chokidar-항목)이고 lockfile 항목은 보존했다 |
+| `npm run check`(api 44, web 10)를 bash, PowerShell, CMD에서 실행 | 성공 |
+| E2E 4건, Pages 빌드 E2E 3건, 커버리지(api, web) | 성공 |
+| Swagger UI(Chromium, `API_DOCS_ENABLED=true`)의 로드와 `/health/live` Try it out | 200, 콘솔·CSP 오류 없음 |
+| `@fastify/static`의 `wildcard: false`(`glob` 호출 경로) | 파일 200, 없는 파일 404 |
+| `jsdom`의 연속 하위 서로게이트 | 예외 없음(7.3.0에서는 `RangeError`) |
+| Dockerfile의 운영 의존성·결과물을 저장소 밖에 재현(Windows) | [check-image-runtime.mjs](../../scripts/check-image-runtime.mjs) 통과(패키지 126개), `/health/live` 200, `/health/ready` 503, API 문서 200 |
+| 실제 Docker 이미지, SIGTERM | **미검증.** `docker` 없음 |
+| Linux, CI | **미검증.** WSL 1에 Linux용 Node가 없다. PR의 CI에서 확인 |
+
+`package.json`과 lockfile은 Render 배포 필터에 들어 있어 `main`에 병합하면 API가 다시 배포된다(U16). 되돌리기는 이 변경을 revert한다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -541,7 +573,7 @@ Windows 11, Node 24.21.0, npm 11.19.0, Playwright 1.66.1(Chromium). 운영 API�
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 미해결. 2026-12-31 `erp-secrets`는 빈 저장소 |
 | U6 | 회사 PC에 `erp_dev`·`erp_migrate` 인증정보가 없고 `.env`는 root다 | TiDB 통합 검증을 할 수 없고, `npm run test:db`가 root로 실행된다 | 미해결 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
-| U8 | 의존성 취약점 26건(운영 4). [재검토](#2026-12-31-의존성-보안-재검토u8) | 현재 사용 방식에서는 도달하지 않거나 개발 도구에 한정된다 | 미해결. override 적용 여부 결정 대기(1~3순위 시험: 18건, 운영 0). Jest 계열은 상위 수정 대기 |
+| U8 | 의존성 취약점 18건(운영 0, 높음 0). [적용 기록](#2026-12-31-의존성-override-적용u8) | 남은 것은 Jest 계열 개발 도구에 한정된다 | 일부 해결. Jest 계열은 상위 패키지 수정 대기. Linux·CI·Docker 확인 필요 |
 | U9 | Render에서 클라이언트 IP를 안전하게 판별할 방법 | **확인됨:** 서로 다른 네트워크가 분 30회를 함께 쓴다(2026-12-31). 전달 구조는 한 번 관찰했고 Render의 보증은 없다 | 미해결. [권장 방안](09-operations.md#프록시-주소와-전달-헤더-검증)의 Render 답변, ADR·승인, 배포 후 위조 방어 검증이 필요하다. 로그인 구현·공개 전 해결(V6) |
 | U10 | API 타입 생성의 Linux·CI·실제 Docker 이미지 실행 | 로컬(Windows) 결과만 있다 | 미해결. PR의 CI에서 확인 |
 | U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 시험 문서로 생성 형태만 확인했다. DTO 선언 누락은 생성 단계가 잡지 못한다 | 첫 업무 API에서 확인 |

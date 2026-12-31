@@ -101,6 +101,20 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 
 - `npm audit fix --force`를 쓰지 않는다. 취약점은 건수가 아니라 취약 코드에 도달하는지로 판단하고, 결과와 재검토 조건을 [10](10-verification-plan.md#2026-12-31-의존성-보안-재검토u8)에 남긴다.
 
+### 버전 override
+
+상위 패키지가 수정 버전을 채택하지 않은 취약점은 루트 `package.json`의 `overrides`로 대상 하위 의존성만 올린다. 여러 패키지의 메이저를 한꺼번에 바꾸는 전역 override는 쓰지 않는다. 결과는 [10](10-verification-plan.md#2026-12-31-의존성-override-적용u8)에 있다.
+
+| override | 이유 | 지우는 조건 |
+| --- | --- | --- |
+| `@fastify/static` → `glob` 15.0.20 | 운영 의존성의 권고 2건. 상위 범위는 `^14` | `@fastify/static`이 `glob` 15.0.14 이상을 요구 |
+| `@nestjs/cli` → `minimatch` 11.0.31 | 개발·빌드 도구의 권고. 상위는 11.0.10 고정 | `@nestjs/cli`가 11.0.25 이상을 요구 |
+| `parse5` 8.1.1(전체) | 높음 권고. 사용처는 `jsdom`과 `@types/jsdom`뿐이며 상위 범위는 `^7` | `jest-environment-jsdom`의 하위 의존성이 `parse5` 8.1.1 이상을 요구 |
+
+- 상위 범위를 벗어난 조합이므로 `@fastify/static`, `@nestjs/cli`, Jest를 올릴 때 조건을 확인하고 필요 없으면 지운다. `parse5` override는 새 사용처에도 적용되므로 의존성을 추가할 때 `npm ls parse5`를 본다.
+- override를 바꾸면 `npm ls`로 설치 버전과 누락을 확인한 뒤 audit 결과를 읽는다. 패키지가 빠져도 audit 건수는 줄어든다.
+- 남은 Jest 계열 권고는 상위 수정을 기다린다. 의존성을 바꿀 때 `npm audit`을 다시 보고, 외부 입력을 테스트 도구의 패턴에 넣게 되면 바로 재검토한다.
+
 ## 11. API 보안 기반
 
 구현은 [http-security.ts](../../apps/api/src/common/http-security.ts)다. 새 의존성은 없다. 플러그인(`@fastify/helmet`, `@fastify/rate-limit`)은 지금 필요한 범위에 비해 커서 쓰지 않았고, 경로별 제한이 늘면 ADR로 다시 검토한다.
