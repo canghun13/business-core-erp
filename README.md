@@ -92,7 +92,7 @@ npm run test:db
 
 ### 인증정보
 
-공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). 이 저장소에는 넣지 않는다.
+공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 개발 계정 `erp_dev`만 저장하며 `erp_migrate`는 별도로 관리한다([보관 범위](docs/architecture/09-operations.md#보관-범위)). 이 저장소에는 넣지 않는다.
 
 1. SOPS와 age를 설치한다. Windows는 `winget install SecretsOPerationS.SOPS`, `winget install FiloSottile.age` 후 터미널을 새로 연다.
 2. PC마다 키를 한 번 만든다. CMD 예: `mkdir "%APPDATA%\sops\age"` 후 `age-keygen -o "%APPDATA%\sops\age\keys.txt"`. 폴더나 키가 이미 있으면 그대로 쓴다.
