@@ -123,7 +123,8 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 - `X-Forwarded-For`는 `TRUST_PROXY`에 적은 주소·CIDR에서 온 요청만 믿는다. 기본값은 비어 있어 아무것도 믿지 않는다.
 - `true`, hop 수, `/0`은 기동 시 거부한다. 설치된 Fastify는 hop 수 방식을 아무것도 신뢰하지 않는 것으로 처리한다.
 - **프록시 뒤에서 비워 두면 모든 사용자가 프록시 주소 하나로 묶여 제한을 함께 쓴다.** 우회는 안 되지만 공개 전에 설정해야 한다. Render 배포에서 서로 다른 네트워크가 제한을 함께 쓰는 것을 확인했다([10](10-verification-plan.md) U9).
-- Docker 호스트의 리버스 프록시는 보통 `loopback` 또는 `uniquelocal`이다. 프록시를 거치지 않는 접속이 가능한 서버에서는 그 대역을 신뢰하지 않는다. Render의 프록시 대역은 **확인하지 않았다**([10](10-verification-plan.md) V6).
+- Docker 호스트의 리버스 프록시는 보통 `loopback` 또는 `uniquelocal`이다. 프록시를 거치지 않는 접속이 가능한 서버에서는 그 대역을 신뢰하지 않는다. Render의 프록시 대역은 **게시돼 있지 않다**([10](10-verification-plan.md) V6).
+- Render에서 관찰한 구조는 여러 단계이고 중간 주소가 요청마다 바뀐다. **일부 대역만 신뢰하면 키가 요청마다 달라져 제한이 사라진다.** `CF-Connecting-IP` 등 클라이언트 IP를 주장하는 헤더는 지금 읽지 않는다. 검토한 방안은 [09](09-operations.md#프록시-주소와-전달-헤더-검증)에 있고 구현하지 않았다.
 
 ### 응답 헤더
 

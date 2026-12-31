@@ -114,6 +114,23 @@ describe('요청 제한', () => {
     expect((await get('/nope', '198.51.100.2', '203.0.113.9')).statusCode).toBe(429);
   });
 
+  it('클라이언트 IP를 주장하는 다른 헤더는 제한에 쓰지 않는다', async () => {
+    await start({ RATE_LIMIT_PER_MINUTE: '1' });
+    const send = (address: string) =>
+      app!.inject({
+        method: 'GET',
+        url: '/nope',
+        headers: {
+          'cf-connecting-ip': address,
+          'true-client-ip': address,
+          'x-real-ip': address,
+          forwarded: `for=${address}`,
+        },
+      });
+    expect((await send('198.51.100.1')).statusCode).toBe(404);
+    expect((await send('198.51.100.2')).statusCode).toBe(429);
+  });
+
   it('프록시 뒤에서는 프록시가 붙인 주소로 구분하고 앞에 끼운 값은 무시한다', async () => {
     await start({ RATE_LIMIT_PER_MINUTE: '1', TRUST_PROXY: 'uniquelocal' });
     const proxy = '10.0.0.5';

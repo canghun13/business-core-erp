@@ -4,8 +4,6 @@ export interface AppConfig {
   apiDocsEnabled: boolean;
   trustProxy: string[];
   rateLimitPerMinute: number;
-  /** 임시 프록시 진단의 실행 ID. 없으면 꺼짐. */
-  proxyDiagnosticsRunId: string | null;
   database: DatabaseConfig | null;
 }
 
@@ -41,15 +39,6 @@ function proxyList(value: string | undefined): string[] {
   return entries;
 }
 
-// 비밀값이 아니라 확인 요청을 고르는 표시다. 오류에 입력 원문을 담지 않는다.
-function runId(value: string | undefined): string | null {
-  if (!value) return null;
-  if (!/^[A-Za-z0-9-]{8,64}$/.test(value)) {
-    throw new Error('PROXY_DIAGNOSTICS must be 8-64 letters, digits or hyphens');
-  }
-  return value;
-}
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const production = env.NODE_ENV === 'production';
   const corsOrigins = (env.CORS_ORIGINS ?? (production ? '' : 'http://localhost:5173'))
@@ -64,7 +53,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiDocsEnabled: env.API_DOCS_ENABLED === 'true',
     trustProxy: proxyList(env.TRUST_PROXY),
     rateLimitPerMinute: positiveInt('RATE_LIMIT_PER_MINUTE', env.RATE_LIMIT_PER_MINUTE, 30),
-    proxyDiagnosticsRunId: runId(env.PROXY_DIAGNOSTICS),
     database: env.DATABASE_URL
       ? {
           url: env.DATABASE_URL,
