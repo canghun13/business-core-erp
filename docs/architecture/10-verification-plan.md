@@ -157,6 +157,64 @@ age 1.4.0의 기본 키는 post-quantum 방식이며 공개키가 길어 CMD `se
 | `check`와 `image` 병렬화 | 실행 시간은 줄지만 검사에 실패한 커밋의 이미지까지 빌드한다 |
 | npm 캐시, PR 이전 실행 취소, 중복 빌드 제거 | 이미 적용돼 있다 |
 
+### 2026-12-31, Prisma 마이그레이션 SQL 생성 (DB 접속 없음)
+
+회사 PC(Windows 11), Prisma 7.10.1. 저장소 밖의 시험 스키마(`test_item`, `test_balance`, `test_line`: 복합 PK, 범위 컬럼을 공유하는 선택 복합 FK, `DECIMAL(19,6)`, `uuid(7)`)로 `migrate diff`를 실행했다. 접속 URL은 연결할 수 없는 더미 값을 썼다. **SQL 생성만 확인했고 TiDB에서 실행하지 않았다.**
+
+| 확인 | 결과 |
+| --- | --- |
+| 빈 상태 → 스키마, 스키마 → 스키마 diff | DB·shadow DB 없이 생성. `-o` 파일에는 SQL만 담김 |
+| 생성된 문장 | `CREATE DATABASE`, `DROP`, `CHECK`, 트리거, `AUTO_INCREMENT` 없음(초기 SQL) |
+| `uuid(7)` | DB 기본값 없음. 클라이언트가 생성해야 하므로 raw SQL 삽입은 값을 직접 넣는다 |
+| 관계 동작 기본값 | `ON DELETE RESTRICT ON UPDATE CASCADE`. 명시하면 `RESTRICT`로 생성 |
+| 테이블 콜레이션 | `utf8mb4_unicode_ci`. 설계(`utf8mb4_bin`), 서버 기본값과 다름 |
+| 필드 이름 변경 | `DROP COLUMN` + `ADD COLUMN`(값 손실) |
+
+### 2026-12-31, TiDB 통합 검증 보류
+
+DB에 접속하지 않았고 DB를 바꾸지 않았다. 회사 PC의 `apps/api/.env`는 **root** 계정이고, `erp_dev`·`erp_migrate` 인증정보가 이 PC에 없다. `erp_dev`를 둘 `erp-secrets`는 커밋이 없는 빈 저장소이고, `erp_migrate`는 `erp-secrets`와 별도로 관리한다([09](09-operations.md#보관-범위)). root는 관리자 작업에만 쓰므로 런타임 검증을 대신하지 않았다. 비밀번호를 재발급하지 않았다.
+
+| 보류 항목 | 선행 조건 |
+| --- | --- |
+| `migrate deploy` 적용, `_prisma_migrations` 동작, 생성 SQL의 TiDB 호환 | 별도 관리하는 `erp_migrate` 인증정보, 임시 `DROP` 승인 |
+| 트랜잭션 커밋·롤백, `FOR UPDATE`, 동시 요청, 오류 코드 매핑 | 위 조건으로 만든 시험 테이블, `erp_dev` 인증정보 |
+| 회사 PC의 `npm run test:db` | `erp_dev` 인증정보. 현재 설정으로 실행하면 root로 접속한다 |
+
+계정에 `CREATE`가 없는 `erp_dev`만으로는 시험 테이블을 만들 수 없고, 현재 `test` DB에는 테이블이 없다(2026-12-30 기록 기준).
+
+### 보류 검증의 실행 절차 (미실행)
+
+`erp_dev`는 `sops exec-env`로, `erp_migrate`는 별도 관리하는 곳에서 해당 프로세스의 `DATABASE_URL` 환경 변수로만 주입한다([09](09-operations.md#보관-범위)). `erp_migrate` 값을 `.env`, `erp-secrets`, 명령행 인자에 남기지 않는다.
+
+**계정 확인:** `DATABASE_URL`이 주입되지 않으면 Prisma CLI와 테스트는 `apps/api/.env`를 읽는다. 회사 PC에서는 root다. DB에 접속하는 명령 전에 같은 환경에서 아래를 실행해 계정 이름이 기대와 같은지 확인한다. 오류가 나거나 다르면 중단한다.
+
+```text
+node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"
+```
+
+**시험 파일:** 저장소 밖 폴더에 `schema.prisma`와 `migrations/`(`migration_lock.toml`의 `provider = "mysql"`, `<시각>_trial/migration.sql`)를 둔다. `migrate status`와 `migrate deploy`에 `--schema`로 이 스키마를 지정한다. 설정에 `migrations.path`가 없으므로 스키마 옆의 `migrations`를 쓴다(설치된 Prisma 7.10.1 코드로 확인, 미실행).
+
+아래 순서를 지키며, 1번 승인 전에는 테이블을 만들지 않는다.
+
+1. **승인:** 만들 테이블(`test_item`, `test_balance`, `test_line`, `_prisma_migrations`)과 정리에 필요한 임시 `DROP`을 승인받고, 관리자 접속이 가능한지 확인한다. `_prisma_migrations` 삭제를 승인받지 못하면 `migrate deploy`를 실행하지 않는다.
+2. **사전 확인:** 테이블 목록과 `erp_migrate`의 `SHOW GRANTS` 결과를 기록한다. 위 네 테이블 중 하나라도 있으면 중단한다. 특히 `_prisma_migrations`가 있으면 실제 마이그레이션 이력이므로 시험하지 않는다.
+3. **적용:** `erp_migrate`로 `migrate status`를 실행해 적용 대상이 시험 마이그레이션뿐인지 확인한 뒤 `migrate deploy`한다. SQL의 콜레이션은 `utf8mb4_bin`, 관계 동작은 `RESTRICT`여야 한다. 시험 중에는 다른 곳에서 마이그레이션하지 않는다. 실패하면 다시 적용하지 않고 5번으로 간다. TiDB DDL은 묶어서 롤백되지 않아 일부 테이블만 남을 수 있고, 실패 기록이 있으면 다음 `deploy`가 거부된다.
+4. **검증:** `erp_dev`로 `_prisma_migrations`의 이름과 완료 시각을 조회한 뒤 아래 시나리오를 실행한다. 행은 수십 건 이내로 한다.
+5. **정리:**
+   1. 테이블 목록을 조회하고, `_prisma_migrations`가 있으면 `migration_name`이 시험 마이그레이션뿐인지 확인한다. 다른 이름이 있으면 이 테이블은 삭제하지 않고 보고한다.
+   2. 관리자가 **실제로 존재하는** 시험 테이블에만 테이블 단위로 `DROP`을 부여한다. 테이블 단위 부여가 동작하지 않으면 DB 단위로 넓히지 않고 다시 승인받는다.
+   3. `erp_migrate`가 `prisma db execute --file`로 `test_line`, `test_balance`, `test_item`, `_prisma_migrations` 순으로 삭제한다.
+   4. 성공·실패와 관계없이 `REVOKE`한다. 테이블을 삭제해도 권한 항목은 남는다.
+   5. `SHOW GRANTS`와 테이블 목록이 2번 기록과 같은지 확인하고, 시험 폴더를 지운다.
+
+| 시나리오 | 통과 기준 |
+| --- | --- |
+| 커밋 | 트랜잭션 밖의 연결에서 커밋 전에는 안 보이고 커밋 후에 보인다 |
+| 롤백 | 중간 예외와 FK 위반 뒤에 앞서 넣은 행이 남지 않는다 |
+| 같은 잔액의 동시 차감(`FOR UPDATE`) | 재고 5에 10건 요청 시 5건 성공, 잔액 0, 음수 없음 |
+| 같은 코드의 동시 삽입 | 1건만 성공, 나머지는 유일 제약 오류(P2002) |
+| 반대 순서의 잠금 | 교착이 오류로 전달되고 트랜잭션 전체 재시도로 성공 |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -165,7 +223,9 @@ age 1.4.0의 기본 키는 post-quantum 방식이며 공개키가 길어 CMD `se
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임·마이그레이션 계정 분리 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결(2026-12-30 검증 PASS) |
 | U4 | 계정별 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 서버가 비TLS 접속을 계정 단위로 막는지, 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | 일부 미확인 |
-| U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 미해결 |
+| U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 미해결. 2026-12-31 `erp-secrets`는 빈 저장소 |
+| U6 | 회사 PC에 `erp_dev`·`erp_migrate` 인증정보가 없고 `.env`는 root다 | TiDB 통합 검증을 할 수 없고, `npm run test:db`가 root로 실행된다 | 미해결 |
+| U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
 
 ## 3. 검사 구분
 

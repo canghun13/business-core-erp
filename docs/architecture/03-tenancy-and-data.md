@@ -53,6 +53,7 @@ sales_order_line (tenant_id, company_id, item_id)
 - 삭제·갱신 동작은 `RESTRICT`를 기본으로 한다. `CASCADE`는 초안 문서의 헤더-라인처럼 소유 관계가 분명한 곳에만 쓴다. 원장에는 쓰지 않는다.
 - 복합 FK 중 하나라도 NULL이면 검사되지 않으므로, 선택 참조는 참조 ID만 NULL 허용하고 범위 컬럼은 NOT NULL로 둔다.
 - 여러 종류를 가리키는 원천 참조(`source_type`, `source_id`)는 FK를 걸 수 없다. 서비스에서 같은 범위인지 확인하고 대사로 점검한다.
+- Prisma의 `@relation`에는 `onDelete`와 `onUpdate`를 명시한다. 생략하면 갱신 동작이 `CASCADE`로 생성된다([10](10-verification-plan.md#2026-12-31-prisma-마이그레이션-sql-생성-db-접속-없음)).
 - Prisma는 `relationMode = "foreignKeys"`(DB FK)를 사용한다. TiDB FK는 v8.5.0부터 GA이므로 대상 인스턴스 버전 확인이 선행 조건이다([10](10-verification-plan.md) V1).
 
 ## 5. 공통 컬럼
