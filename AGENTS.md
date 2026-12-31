@@ -15,6 +15,7 @@
 - GitHub Pages + Render Free + TiDB Cloud Starter, 추가 비용 0원
 - AI 기능 제외
 - Windows CMD·PowerShell·Linux 호환, 호스팅 독립
+- 인증정보 공유는 SOPS + age([ADR-0007](docs/adr/0007-credential-management-sops-age.md))
 
 목록에 없는 기술·서비스·추상화는 필요와 대안을 ADR로 설명하고 합의한 뒤 추가한다.
 
@@ -29,6 +30,8 @@
 - 업무 테이블의 PK·FK·UNIQUE에 범위 컬럼을 포함한다.
 - 모든 엔드포인트에 권한을 선언한다(기본 거부). 교차 테넌트 404 테스트를 함께 작성한다.
 - 토큰을 web storage에 저장하지 않는다. 비밀값을 커밋·로그·`VITE_*`에 넣지 않는다.
+- 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
+- DB는 용도별 계정(`erp_dev`, `erp_app`, `erp_migrate`)을 쓴다. `DROP`은 승인된 마이그레이션에 한해 임시로 부여하고 끝나면 회수한다. 계정·권한 변경은 사전 확인 후 수행한다.
 
 ### 데이터 무결성
 - 금액·수량에 `number`를 쓰지 않는다. `Prisma.Decimal`과 문자열을 쓴다.
