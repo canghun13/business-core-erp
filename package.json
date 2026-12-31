@@ -25,7 +25,9 @@
     "test:db": "npm run test:db --workspace=@erp/api",
     "test:e2e": "npm run build && npm run e2e --workspace=@erp/e2e",
     "e2e:install": "npm run install-browsers --workspace=@erp/e2e",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
+    "check:docs": "node scripts/check-docs.mjs",
+    "test:ci-scope": "node --test scripts/ci-scope.test.mjs",
+    "check": "npm run format:check && npm run check:docs && npm run test:ci-scope && npm run lint && npm run typecheck && npm run build && npm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
