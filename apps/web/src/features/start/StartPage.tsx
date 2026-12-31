@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Flex, Typography } from 'antd';
 import { fetchLiveness } from '../../shared/api/health';
+import { env } from '../../shared/env';
 
 export function StartPage() {
   const health = useQuery({
     queryKey: ['health', 'live'],
     queryFn: ({ signal }) => fetchLiveness(signal),
+    enabled: env.apiBaseUrl !== '',
   });
 
   return (
@@ -18,7 +20,9 @@ export function StartPage() {
           개발 기반 화면입니다. 업무 기능은 아직 없습니다. 실제 개인정보나 영업정보를 입력하지
           마세요.
         </Typography.Paragraph>
-        {health.isFetching ? (
+        {env.apiBaseUrl === '' ? (
+          <Alert type="warning" title="API가 아직 연결되지 않았습니다." />
+        ) : health.isFetching ? (
           <Alert type="info" title="API 확인 중… 서버가 잠들어 있으면 1분 정도 걸릴 수 있습니다." />
         ) : health.isError ? (
           <Alert

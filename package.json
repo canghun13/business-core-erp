@@ -23,6 +23,8 @@
     "format:check": "prettier --check .",
     "test": "npm run test --workspaces --if-present",
     "test:db": "npm run test:db --workspace=@erp/api",
+    "build:pages": "node scripts/pages-build.mjs",
+    "test:pages": "npm run build:pages && npm run e2e:pages --workspace=@erp/e2e",
     "test:e2e": "npm run build && npm run e2e --workspace=@erp/e2e",
     "e2e:install": "npm run install-browsers --workspace=@erp/e2e",
     "check:docs": "node scripts/check-docs.mjs",
