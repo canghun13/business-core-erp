@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Flex, Typography } from 'antd';
-import { fetchLiveness } from '../../shared/api/health';
+import { waitForLiveness } from '../../shared/api/health';
 import { env } from '../../shared/env';
 
 export function StartPage() {
   const health = useQuery({
     queryKey: ['health', 'live'],
-    queryFn: ({ signal }) => fetchLiveness(signal),
+    queryFn: ({ signal }) => waitForLiveness(signal),
+    // 재시도는 waitForLiveness가 상한을 두고 한다. 오프라인으로 보여도 시도해 결과를 표시한다.
+    retry: false,
+    networkMode: 'always',
     enabled: env.apiBaseUrl !== '',
   });
 
@@ -28,7 +31,11 @@ export function StartPage() {
           <Alert
             type="error"
             title="API에 연결할 수 없습니다."
-            action={<Button onClick={() => void health.refetch()}>다시 시도</Button>}
+            action={
+              <Button onClick={() => void health.refetch({ cancelRefetch: false })}>
+                다시 시도
+              </Button>
+            }
           />
         ) : (
           <Alert type="success" title="API 정상" />
