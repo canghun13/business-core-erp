@@ -215,6 +215,41 @@ node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"
 | 같은 코드의 동시 삽입 | 1건만 성공, 나머지는 유일 제약 오류(P2002) |
 | 반대 순서의 잠금 | 교착이 오류로 전달되고 트랜잭션 전체 재시도로 성공 |
 
+### 2026-12-31, 의존성 보안 검토
+
+Windows 11, Node 24.21.0, npm 11.19.0. `npm audit`와 설치된 소스로 확인했다. 의존성 버전과 lockfile은 바꾸지 않았다.
+
+| `npm audit` | 변경 전 | 변경 후 |
+| --- | --- | --- |
+| 전체 | 26 (중간 22, 높음 4) | 26 (중간 22, 높음 4) |
+| 운영(`--omit=dev`) | 4 (중간 4) | 4 (중간 4) |
+| 미검토 설치 스크립트 | 5 | 0 |
+
+이전에 파악한 23건과 3건 차이가 나며, 당시 목록이 저장소에 없어 늘어난 항목은 특정하지 못했다. 26은 원인 패키지 `glob`·`minimatch`·`parse5`의 권고가 상위 패키지로 전파된 수다.
+
+| 원인 | 경로 | 직접 의존성(건수에 포함) | 실제 영향 |
+| --- | --- | --- | --- |
+| `glob` (중간) | 운영: `@fastify/static` | `@fastify/static`, `@nestjs/platform-fastify`, `@nestjs/swagger` | 도달하지 않음. `@fastify/static`은 `wildcard: false`일 때만 `glob`을 호출하는데 Swagger는 기본값(`true`)으로 등록하고, 앱은 정적 파일을 따로 등록하지 않는다 |
+| `glob`, `minimatch` (중간) | 개발: Jest(커버리지·설정) | `jest`, `@jest/globals` | 낮음. 패턴은 저장소의 설정뿐이고 커버리지 설정이 없다 |
+| `minimatch` 11.0.10 (중간) | 개발·Docker 빌드 단계: `@nestjs/cli` | `@nestjs/cli` | 낮음. 패턴은 `nest-cli.json`뿐이고 assets 설정이 없다. 실행 이미지에는 없다 |
+| `parse5` 7.3.0 (**높음**) | 개발: `jest-environment-jsdom` → `jsdom` | `jest-environment-jsdom` | 낮음. 테스트가 직접 만든 DOM만 해석한다. 외부 HTML을 넣지 않으며 빌드 결과와 이미지에 없다 |
+
+| 조치하지 않은 이유 | 내용 |
+| --- | --- |
+| `npm audit`의 제안 | `--force`로 이전 메이저 버전에 내리는 것(`@fastify/static` 7, `jest-environment-jsdom` 28 등) |
+| `parse5` | 수정 버전 8.1.1은 `jsdom` 26이 요구하는 `^7.2.1` 밖이다 |
+| `glob`, `minimatch` override | 실제 위험이 확인되지 않았고 상위 패키지가 요구하는 메이저를 벗어나는 항목이 있다 |
+| `--force` 없는 `audit fix` | `babel-plugin-istanbul` 8.0.0 → 8.0.2 하나를 제안하지만, 저장소 밖에서 적용해 보니 26건 그대로였다 |
+
+**재검토 조건:** 정적 파일을 `wildcard: false`로 등록할 때, 외부 입력을 glob 패턴이나 테스트 DOM에 넣을 때, 위 패키지의 상위 버전이 수정 버전을 채택할 때.
+
+| 설치 스크립트 정책([04](04-security-and-access.md#10-의존성)) 확인 | 결과 |
+| --- | --- |
+| `npm ci --foreground-scripts` | `prisma`, `@prisma/engines`, `@swc/core`만 실행. `@scarf/scarf`, `@parcel/watcher`는 실행 안 됨 |
+| Dockerfile 빌드 단계를 저장소 밖에 재현(워크스페이스 설치, API 빌드) | 같은 결과, 빌드 성공 |
+| `npm run check`, E2E 2건 | 성공 |
+| Linux·CI·실제 이미지 빌드 | **미실행** |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -226,6 +261,7 @@ node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 미해결. 2026-12-31 `erp-secrets`는 빈 저장소 |
 | U6 | 회사 PC에 `erp_dev`·`erp_migrate` 인증정보가 없고 `.env`는 root다 | TiDB 통합 검증을 할 수 없고, `npm run test:db`가 root로 실행된다 | 미해결 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
+| U8 | 의존성 취약점 26건(운영 4) | 현재 사용 방식에서는 도달하지 않거나 개발 도구에 한정된다 | 미해결(상위 패키지 수정 대기) |
 
 ## 3. 검사 구분
 
