@@ -50,7 +50,14 @@
   },
   "overrides": {
     "effect": "3.22.5",
-    "mysql2": "3.27.0"
+    "mysql2": "3.27.0",
+    "parse5": "8.1.1",
+    "@fastify/static": {
+      "glob": "15.0.20"
+    },
+    "@nestjs/cli": {
+      "minimatch": "11.0.31"
+    }
   },
   "allowScripts": {
     "prisma@7.10.1": true,
