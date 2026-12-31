@@ -14,6 +14,18 @@ interface Reply {
   send(body: unknown): void;
 }
 
+/** 응답 본문. code를 주지 않으면 상태 이름에서 만든다. */
+export function problemBody(status: number, code?: string) {
+  return {
+    type: 'about:blank',
+    title: STATUS_CODES[status] ?? 'Error',
+    status,
+    code: code ?? (STATUS_CODES[status] ?? 'ERROR').toUpperCase().replace(/[^A-Z]+/g, '_'),
+    traceId: randomUUID(),
+    errors: [],
+  };
+}
+
 /** 오류를 application/problem+json 으로 변환한다. 내부 정보는 응답에 넣지 않는다. */
 @Catch()
 export class ProblemFilter implements ExceptionFilter {
@@ -22,11 +34,11 @@ export class ProblemFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const status = exception instanceof HttpException ? exception.getStatus() : 500;
     const body = exception instanceof HttpException ? exception.getResponse() : null;
-    const code =
-      typeof body === 'object' && body !== null && 'code' in body
-        ? String(body.code)
-        : (STATUS_CODES[status] ?? 'ERROR').toUpperCase().replace(/[^A-Z]+/g, '_');
-    const traceId = randomUUID();
+    const problem = problemBody(
+      status,
+      typeof body === 'object' && body !== null && 'code' in body ? String(body.code) : undefined,
+    );
+    const { traceId, code } = problem;
     if (status >= 500) {
       this.logger.error(
         { traceId, code },
@@ -39,13 +51,6 @@ export class ProblemFilter implements ExceptionFilter {
       .getResponse<Reply>()
       .status(status)
       .header('content-type', 'application/problem+json; charset=utf-8')
-      .send({
-        type: 'about:blank',
-        title: STATUS_CODES[status] ?? 'Error',
-        status,
-        code,
-        traceId,
-        errors: [],
-      });
+      .send(problem);
   }
 }

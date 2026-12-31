@@ -250,6 +250,26 @@ Windows 11, Node 24.21.0, npm 11.19.0. `npm audit`와 설치된 소스로 확인
 | `npm run check`, E2E 2건 | 성공 |
 | Linux·CI·실제 이미지 빌드 | **미실행** |
 
+### 2026-12-31, API 보안 기반
+
+Windows 11, Node 24.21.0, Fastify(NestJS 12.8), TypeScript 6.0.3. DB에 접속하지 않았다. 설정과 근거는 [04](04-security-and-access.md#11-api-보안-기반)에 있다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `npm run check` (api 테스트 40건) | 성공 |
+| E2E 2건(IPv6 변경 전 실행) | 성공 |
+| 제한 초과 429, `Retry-After`, CORS·보안 헤더 | 확인 |
+| 신뢰 프록시 없음·신뢰하지 않는 주소의 위조 `X-Forwarded-For` | 제한을 우회하지 못함 |
+| 신뢰 프록시 뒤에서 위조 값을 앞에 끼움 | 무시됨 |
+| 404·400·413·415·잘못된 URL | problem+json, 요청 내용 없음. 변경 전에는 잘못된 URL만 Fastify 기본 JSON에 경로가 담겼다 |
+| Chromium에서 Swagger UI 로드와 Try it out | CSP 위반 0건 |
+| OpenAPI 문서 생성(TypeScript 6 빌드) | health 경로 생성 확인 |
+| 접속 불가(닫힌 포트)의 로그 분류 | `NETWORK` |
+| 인증 실패·TLS 실패의 로그 분류 | 가짜 오류 객체로만 확인. **실제 서버에서 미실행** |
+| IPv6 /64·IPv4-mapped 주소의 제한, 저장소 상한과 창 교체 후 비움 | 확인 |
+| 잘못된 `DATABASE_URL`의 `prisma validate` | 원문 없는 오류. 변경 전 CLI 출력도 `Invalid URL`만 보였고, 원문은 오류 객체의 `input`에 있었다 |
+| Linux, CI, 실제 Docker 이미지, Render 프록시 | **미실행** |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -262,6 +282,7 @@ Windows 11, Node 24.21.0, npm 11.19.0. `npm audit`와 설치된 소스로 확인
 | U6 | 회사 PC에 `erp_dev`·`erp_migrate` 인증정보가 없고 `.env`는 root다 | TiDB 통합 검증을 할 수 없고, `npm run test:db`가 root로 실행된다 | 미해결 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | 회사 PC에서 마이그레이션을 실행할 수단이 정해지지 않았다 | 미정 |
 | U8 | 의존성 취약점 26건(운영 4) | 현재 사용 방식에서는 도달하지 않거나 개발 도구에 한정된다 | 미해결(상위 패키지 수정 대기) |
+| U9 | Render의 프록시 대역과 `TRUST_PROXY` 값 미확인 | 설정 전에는 모든 사용자가 분 30회를 함께 쓴다 | 공개 전 확인(V6) |
 
 ## 3. 검사 구분
 

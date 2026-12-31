@@ -1,6 +1,6 @@
 # 04. 인증·권한·웹 보안
 
-상태: 설계(미구현). 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md) 참조.
+상태: 설계(미구현). 10절(의존성)과 11절(API 보안 기반)은 적용했다. 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md) 참조.
 
 ## 1. 관리자 분리
 
@@ -98,3 +98,47 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 | `@parcel/watcher` | 거부 | `build_from_source`일 때만 소스 빌드. 배포된 바이너리를 쓰므로 불필요 |
 
 - `npm audit fix --force`를 쓰지 않는다. 취약점은 건수가 아니라 취약 코드에 도달하는지로 판단하고, 결과와 재검토 조건을 [10](10-verification-plan.md#2026-12-31-의존성-보안-검토)에 남긴다.
+
+## 11. API 보안 기반
+
+구현은 [http-security.ts](../../apps/api/src/common/http-security.ts)다. 새 의존성은 없다. 플러그인(`@fastify/helmet`, `@fastify/rate-limit`)은 지금 필요한 범위에 비해 커서 쓰지 않았고, 경로별 제한이 늘면 ADR로 다시 검토한다.
+
+### 요청 제한
+
+| 항목 | 값 | 근거 |
+| --- | --- | --- |
+| 본문 크기 | 1MB | [09](09-operations.md#5-요청-제한-시작값). 파일 업로드는 초기 범위가 아니다 |
+| 횟수 | IPv4는 주소당, IPv6은 /64당 분 30회(`RATE_LIMIT_PER_MINUTE`) | 인증이 없어 모든 요청이 익명이다. 0.1 CPU와 공유 RU를 지키는 시작값 |
+| 제외 | `GET`·`HEAD /health/live` | 호스팅 상태 점검. DB를 조회하지 않는다 |
+| 초과 응답 | 429 problem+json, `Retry-After` | CORS 허용 origin은 `Retry-After`를 읽을 수 있다 |
+
+- 고정 1분 창을 프로세스 메모리에 둔다. 창 경계에서는 짧게 2배까지 통과하며, 재기동하면 초기화된다. 인스턴스가 여러 개가 되면 저장소를 다시 정한다.
+- 저장하는 키는 10,000개와 넘친 주소가 함께 쓰는 1개까지다. 창이 지난 뒤 첫 요청에서 전부 비운다. 요청이 없으면 지난 항목이 남지만 이 상한을 넘지 않는다.
+- CORS preflight(`OPTIONS`)는 제한에 세지 않는다.
+- IPv6은 /64를 한 키로 센다. 한 가입자가 보통 /64 이상을 받으므로 주소를 바꾼 우회를 막는다. 같은 /64를 쓰는 사용자는 IPv4 NAT처럼 제한을 함께 쓴다. /48·/56처럼 여러 /64를 가진 쪽은 여전히 늘려 쓸 수 있다.
+- IPv4-mapped IPv6(`::ffff:a.b.c.d`)은 IPv4로 센다. 주소가 아닌 값(프록시가 `주소:포트`를 붙인 경우 포함)은 한 키를 함께 쓴다.
+
+### 프록시
+
+- `X-Forwarded-For`는 `TRUST_PROXY`에 적은 주소·CIDR에서 온 요청만 믿는다. 기본값은 비어 있어 아무것도 믿지 않는다.
+- `true`, hop 수, `/0`은 기동 시 거부한다. 설치된 Fastify는 hop 수 방식을 아무것도 신뢰하지 않는 것으로 처리한다.
+- **프록시 뒤에서 비워 두면 모든 사용자가 프록시 주소 하나로 묶여 제한을 함께 쓴다.** 우회는 안 되지만 공개 전에 설정해야 한다.
+- Docker 호스트의 리버스 프록시는 보통 `loopback` 또는 `uniquelocal`이다. 프록시를 거치지 않는 접속이 가능한 서버에서는 그 대역을 신뢰하지 않는다. Render의 프록시 대역은 **확인하지 않았다**([10](10-verification-plan.md) V6).
+
+### 응답 헤더
+
+| 헤더 | 값 |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `no-referrer` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'`. Swagger UI(`/api/docs`)만 같은 origin 자원, 인라인 스타일, `data:` 이미지를 허용 |
+| `Cache-Control` | `no-store`(Swagger UI 제외) |
+
+`Strict-Transport-Security`는 API가 TLS를 종단하지 않으므로 붙이지 않는다. 자체 서버에서는 TLS를 종단하는 프록시에서 설정한다. web(Pages)의 meta CSP는 8절의 설계이며 아직 적용하지 않았다(V5).
+
+### 오류와 로그
+
+- 404, 400, 413, 415, 429, 잘못된 URL을 포함한 모든 오류는 [02](02-api-contract.md#4-오류) 형식이고 요청 내용을 되돌려 주지 않는다.
+- DB 연결 실패는 로그에 `AUTHENTICATION`, `TLS`, `NETWORK`, `UNKNOWN` 분류만 남긴다. 외부 응답은 원인과 관계없이 `DATABASE_UNAVAILABLE`이다.
+- 형식이 잘못된 `DATABASE_URL`은 API와 [prisma.config.ts](../../apps/api/prisma.config.ts) 모두 원문을 담지 않는 오류로 바꾼다.
