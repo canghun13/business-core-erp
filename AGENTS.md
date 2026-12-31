@@ -33,6 +33,12 @@
 - 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. `erp-secrets`에는 `erp_dev`만 저장하고 `erp_migrate`는 별도로 관리한다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
 - DB는 용도별 계정(`erp_dev`, `erp_app`, `erp_migrate`)을 쓴다. `DROP`은 승인된 마이그레이션에 한해 임시로 부여하고 끝나면 회수한다. 계정·권한 변경은 사전 확인 후 수행한다.
 
+### API 계약
+- web의 API 타입은 OpenAPI 문서에서 생성한다([02](docs/architecture/02-api-contract.md#6-openapi), [ADR-0008](docs/adr/0008-openapi-type-generation.md)). 계약을 바꾸면 `npm run api:types`로 다시 만들어 함께 커밋하고, 생성 파일은 직접 고치지 않는다.
+- 요청 DTO의 모든 필드에 `@ApiProperty`(선택 필드는 `@ApiPropertyOptional`)를 선언한다. NestJS Swagger 플러그인을 쓰지 않으므로 없으면 타입에서 빠진다.
+- 모든 성공 응답(204 제외)에 `@ApiOkResponse`·`@ApiCreatedResponse` 등으로 `type` 또는 `schema`를 지정한다. 금액·수량은 문자열 스키마로 적는다.
+- web의 호출 경로는 `satisfies keyof ApiEndpoints`로 적고 요청·응답 타입을 `ApiEndpoints`에서 가져온다.
+
 ### 데이터 무결성
 - 금액·수량에 `number`를 쓰지 않는다. `Prisma.Decimal`과 문자열을 쓴다.
 - 확정 거래와 원장은 수정·삭제하지 않고 역거래한다. 예외는 테스트 전용 테넌트의 선택 정리뿐이다.

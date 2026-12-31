@@ -70,8 +70,11 @@
 ## 6. OpenAPI
 
 - NestJS 컨트롤러·DTO에서 OpenAPI 문서를 생성하며 이것이 계약의 기준이다.
-- web의 타입은 생성 문서에서 자동 생성한다. **아직 미구성**이다. 후보 `openapi-typescript` 7.13은 peer 조건이 TypeScript 5여서 6.0과 맞지 않으므로 첫 업무 API 전에 도구를 정한다(2026-12-31에도 최신 7.13.0의 조건은 같다). 현재 health 응답 타입은 web에 직접 적었다. 서버의 문서 생성(`@nestjs/swagger` 12.2.0)은 TypeScript 6을 지원한다.
-- 타입 생성을 구성하면 CI에서 생성 결과와 커밋된 산출물의 차이를 검사한다.
+- web의 타입은 생성 문서에서 자동 생성한다([ADR-0008](../adr/0008-openapi-type-generation.md)). 결과는 [schema.ts](../../apps/web/src/shared/api/schema.ts)이며 직접 고치지 않는다.
+- web의 API 호출은 경로를 `satisfies keyof ApiEndpoints`로 적고 요청·응답 타입을 `ApiEndpoints`에서 가져온다. 서버에서 경로가 바뀌거나 없어지면 타입 검사가 실패한다.
+- `npm run check`(CI 포함)가 서버 문서로 다시 만든 결과와 커밋된 파일을 비교한다. 서버 계약을 바꾸면 `npm run api:types`로 다시 만든다. DB와 `.env`는 쓰지 않는다.
+- 모든 성공 응답(204 제외)에 스키마를 선언한다. 없으면 생성이 실패한다. NestJS Swagger 플러그인을 쓰지 않으므로 요청 DTO의 필드도 `@ApiProperty`로 선언해야 타입에 나타난다. 오류 응답(problem+json)의 타입은 아직 생성하지 않는다.
+- 타입은 컴파일 때만 검사한다. 실행 중 응답을 검증하지 않는다. web과 api의 배포 시점 차이는 아래의 호환 규칙으로 다룬다.
 - 입력 DTO는 선언하지 않은 필드를 거부한다(첫 입력 API에서 구성).
 - 하위 호환이 깨지는 변경만 `/v2`를 만든다. web과 api는 따로 배포되므로, api는 직전 web과 호환되게 먼저 배포한다.
 - 공개 환경에서 Swagger UI는 기본 비활성으로 한다.

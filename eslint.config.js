@@ -10,6 +10,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/coverage/**',
       'apps/api/src/generated/**',
+      'apps/web/src/shared/api/schema.ts',
       '**/playwright-report/**',
       '**/test-results/**',
     ],

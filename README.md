@@ -39,8 +39,23 @@ npm run dev
 | `npm run e2e:install` | Playwright Chromium 설치(최초 1회) |
 | `npm run test:e2e` | 빌드 후 Playwright. 3000·4173 포트가 비어 있어야 한다 |
 | `npm run check:docs` | Markdown 내부 링크와 앵커 |
+| `npm run api:types` | 서버의 OpenAPI 문서로 web의 API 타입 생성 |
+| `npm run check:api-types` | 커밋된 타입이 서버 계약과 같은지 확인(API 빌드 후) |
 | `npm run test:ci-scope` | CI 검사 범위 판별 |
-| `npm run check` | 형식, 문서, 검사 범위 판별, lint, 타입, 빌드, 테스트 |
+| `npm run check` | 형식, 문서, 검사 범위 판별, lint, 타입, 빌드, API 타입, 테스트 |
+
+### 의존성 설치와 lockfile
+
+설치는 `npm ci`를 쓴다. `npm install`(패키지 추가 포함)은 `package-lock.json`의 `node_modules/@nestjs/schematics/node_modules/chokidar` 항목을 지운다. 설치 뒤에는 lockfile의 diff를 확인한다.
+
+- 의존성을 바꾸지 않았다면 `git restore package-lock.json`으로 되돌린다. 커밋하지 않은 lockfile 변경이 있으면 함께 사라지므로 먼저 확인한다.
+- 의존성을 바꿨다면 지워진 항목 블록만 이전 lockfile에서 되살리고 `npm ci`로 확인한다. 되살린 뒤 `npm install`을 다시 실행하면 또 지워진다.
+
+원인과 확인 범위는 [10](docs/architecture/10-verification-plan.md#2026-12-31-openapi-타입-생성)에 있다.
+
+### API 타입
+
+서버의 API 계약(경로, 요청, 응답)을 바꾸면 `npm run api:types`를 실행해 [schema.ts](apps/web/src/shared/api/schema.ts)를 같이 커밋한다. 다르면 `npm run check`와 CI가 실패한다([02](docs/architecture/02-api-contract.md#6-openapi)). `check:api-types`를 따로 실행할 때는 API를 먼저 빌드한다. 빌드 결과를 읽으므로 빌드가 낡으면 낡은 계약과 비교한다.
 
 ### CI
 
@@ -133,5 +148,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0005](docs/adr/0005-money-and-costing.md) | 금액과 원가 |
 | [ADR-0006](docs/adr/0006-free-hosting-and-environments.md) | 무료 호스팅과 환경 |
 | [ADR-0007](docs/adr/0007-credential-management-sops-age.md) | 인증정보 관리와 DB 계정 |
+| [ADR-0008](docs/adr/0008-openapi-type-generation.md) | web의 API 타입 생성 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.
