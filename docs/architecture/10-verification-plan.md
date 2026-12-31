@@ -296,6 +296,21 @@ Windows 11, Node 24.21.0, TypeScript 6.0.3, swagger-typescript-api 13.15.0. DB�
 | `npm ls` | `chokidar` `invalid` 표시는 항목을 되살려도 남고 이전 lockfile에서도 같다 |
 | 조치 | 이번 변경에서는 항목을 되살렸다. 되살린 상태의 `npm ci`는 성공했다. 설치 시 주의는 [README](../../README.md#의존성-설치와-lockfile) |
 
+### 2026-12-31, GitHub Pages 배포 기반
+
+Windows 11, Node 24.21.0. **GitHub에서 워크플로를 실행하지 않았고 공개 배포하지 않았다.** DB에 접속하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `npm run check`, 기존 E2E 2건 | 성공 |
+| `npm run test:pages`(Pages 동작을 흉내 낸 로컬 서버) | 3건 성공: `/` 유무, 깊은 경로 직접 접근·새로고침, 하위 경로 이동, 자산, 외부 호출 없음 |
+| 잘못된 API 주소·base | 빌드 실패, 값은 출력하지 않음 |
+| `apps/web/.env`에 로컬 값이 있는 상태의 Pages 빌드 | 공개 빌드에 반영되지 않음 |
+| CMD, PowerShell, bash | 성공 |
+| 개발 서버 | 시작 화면과 깊은 경로 정상, `http://localhost:3000` 호출 |
+| 배포 건너뛰기 셸 단계(임시 저장소) | 최신이면 배포, 문서만 새로우면 배포, 코드가 새로우면 건너뜀 |
+| Linux, CI, 실제 Pages, meta CSP(V5) | **미실행** |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -313,6 +328,8 @@ Windows 11, Node 24.21.0, TypeScript 6.0.3, swagger-typescript-api 13.15.0. DB�
 | U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 시험 문서로 생성 형태만 확인했다. DTO 선언 누락은 생성 단계가 잡지 못한다 | 첫 업무 API에서 확인 |
 | U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | web이 오류 `code`를 타입 검사 없이 다룬다 | 첫 업무 API에서 결정 |
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
+| U14 | GitHub Pages 워크플로 실행과 실제 배포 | 하위 경로·`404.html`은 로컬 모사 서버로만 확인했다 | 미실행. Pages Source 설정 후 첫 `main` 배포에서 확인 |
+| U15 | web의 meta CSP 미적용 | Pages는 응답 헤더를 설정할 수 없다([04](04-security-and-access.md#8-xss) 설계) | 미해결(V5) |
 
 ## 3. 검사 구분
 

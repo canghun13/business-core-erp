@@ -13,7 +13,7 @@ Multi-tenant ERP system for small and medium-sized businesses
 | api | NestJS 12.8 (Fastify) · Prisma 7.10.1 (`mysql`, MariaDB 어댑터) · OpenAPI |
 | 품질 | Jest 30.5.2 · Playwright 1.66.1 · ESLint 10.17 · Prettier 3.10 |
 
-배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다(아직 배포하지 않음).
+배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다(아직 배포하지 않음. web의 [Pages 배포 워크플로](#github-pages-배포)는 준비했다).
 
 ## 실행
 
@@ -42,6 +42,8 @@ npm run dev
 | `npm run api:types` | 서버의 OpenAPI 문서로 web의 API 타입 생성 |
 | `npm run check:api-types` | 커밋된 타입이 서버 계약과 같은지 확인(API 빌드 후) |
 | `npm run test:ci-scope` | CI 검사 범위 판별 |
+| `npm run build:pages` | GitHub Pages용 web 빌드와 산출물 검사 |
+| `npm run test:pages` | 위 빌드를 Pages처럼 띄워 하위 경로·직접 접근 확인(API 주소 없이 실행) |
 | `npm run check` | 형식, 문서, 검사 범위 판별, lint, 타입, 빌드, API 타입, 테스트 |
 
 ### 의존성 설치와 lockfile
@@ -62,6 +64,24 @@ npm run dev
 [.github/workflows/ci.yml](.github/workflows/ci.yml)이 PR과 `main` 푸시 때 Linux에서 `npm ci`, `npm run check`, Playwright E2E를 실행한다. DB와 secret을 사용하지 않으며 DB 통합 테스트는 실행하지 않는다. 이 검사가 통과하면 API 이미지를 빌드해 런타임 의존성, 비루트 실행, 512MB·0.1 CPU에서의 기동·health 응답·정상 종료를 확인한다. 이미지는 게시하지 않는다. 같은 PR의 이전 실행은 취소하고, `main` 푸시는 커밋마다 끝까지 실행한다. 작업별 실행 시간은 15분·10분으로 제한한다.
 
 **문서만 바꾼 경우**(저장소 루트와 `docs/` 아래의 `.md`만) `check` 작업은 판별 테스트와 문서 링크 검사만 하고 `image` 작업은 건너뛴다. PR은 PR 전체의 변경으로, `main` 푸시는 직전 커밋과의 차이로 판별한다. 그 밖의 파일이 하나라도 있거나 판별하지 못하면 전체를 검사한다([ci-scope.mjs](scripts/ci-scope.mjs)). Markdown은 Prettier 대상이 아니다.
+
+### GitHub Pages 배포
+
+`main`에 올라간 커밋의 `check`와 `image` 작업이 모두 성공하면 CI가 web을 빌드해 `https://<계정>.github.io/business-core-erp/`에 배포한다. 문서만 바뀐 커밋은 배포하지 않는다. 절차와 판단 기준은 [09](docs/architecture/09-operations.md#github-pages-배포)에 있다.
+
+저장소에서 한 번 설정한다. **병합하기 전에** 1번을 하지 않으면 배포 작업이 실패한다.
+
+1. Settings → Pages → Build and deployment → Source를 **GitHub Actions**로 바꾼다.
+2. API를 배포하기 전에는 변수를 만들지 않는다. 화면은 "API가 아직 연결되지 않았습니다"를 표시한다.
+
+| 저장소 변수(Settings → Secrets and variables → Actions → Variables) | 용도 |
+| --- | --- |
+| `VITE_API_BASE_URL` | 공개 API의 `https` 주소. **secret이 아니며 번들에 공개된다** |
+| `PAGES_BASE_PATH` | 기본 `/business-core-erp/`가 아닐 때만(사용자 도메인이면 `/`) |
+
+변수를 바꾼 뒤에는 Actions → CI → Run workflow를 `main`에서 실행한다.
+
+`build:pages`를 로컬에서 실행하면 `apps/web/dist`가 하위 경로 빌드가 된다. 이어서 `npm run e2e`만 실행하지 말고 `npm run test:e2e`를 쓴다. Git Bash는 `/`로 시작하는 환경 변수를 Windows 경로로 바꾸므로 `VITE_BASE_PATH`를 직접 줄 때는 CMD나 PowerShell을 쓴다.
 
 ### API 컨테이너
 

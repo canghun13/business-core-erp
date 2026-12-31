@@ -6,6 +6,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Pages 설정이나 변수를 바꾼 뒤 다시 배포할 때 main에서 실행한다.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -76,6 +78,11 @@ jobs:
         if: steps.scope.outputs.full != 'false'
         run: npm run e2e --workspace=@erp/e2e
 
+      # 하위 경로와 404.html 방식을 API 주소 없는 빌드로 확인한다.
+      - name: E2E (GitHub Pages build)
+        if: steps.scope.outputs.full != 'false'
+        run: npm run test:pages
+
   image:
     # 검사가 실패한 커밋의 이미지는 빌드하지 않는다. 이미지는 어디에도 게시하지 않는다.
     needs: check
@@ -144,3 +151,74 @@ jobs:
       - name: Remove container
         if: always()
         run: docker rm -f "$CONTAINER" || true
+
+  # 검사와 이미지 작업이 모두 성공한 main 커밋만 배포한다. 문서만 바뀌면 건너뛴다.
+  pages-build:
+    needs: [check, image]
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.check.outputs.full != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      deploy: ${{ steps.latest.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # secret을 넘기지 않는다. 두 변수는 공개 번들에 들어가는 저장소 변수다.
+      - name: Build and verify
+        env:
+          VITE_BASE_PATH: ${{ vars.PAGES_BASE_PATH }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: npm run build:pages
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: apps/web/dist
+
+      # 늦게 끝난 이전 커밋이 새 배포를 덮지 않게 한다. main이 문서만 더 앞선 경우는 배포한다.
+      - name: Skip if main has newer code
+        id: latest
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git fetch -q --no-tags --depth=1 origin main
+          if [ "$(git rev-parse FETCH_HEAD)" = "$SHA" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          scope="$(mktemp)"
+          GITHUB_OUTPUT="$scope" node scripts/ci-scope.mjs FETCH_HEAD
+          if grep -qx 'full=false' "$scope"; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::main에 더 새 코드가 있어 이 커밋은 배포하지 않습니다.'
+          fi
+
+  pages-deploy:
+    needs: pages-build
+    if: needs.pages-build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
