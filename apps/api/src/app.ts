@@ -18,7 +18,7 @@ export function buildOpenApi(app: NestFastifyApplication): OpenAPIObject {
 }
 
 export async function createApp(config: AppConfig): Promise<NestFastifyApplication> {
-  const guard = createRequestGuard(config.rateLimitPerMinute);
+  const guard = createRequestGuard(config.rateLimitPerMinute, config.hstsMaxAge);
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule.register(config),
     new FastifyAdapter({
@@ -41,6 +41,9 @@ export async function createApp(config: AppConfig): Promise<NestFastifyApplicati
   app.enableCors({
     origin: config.corsOrigins,
     credentials: true,
+    // 지정하지 않으면 플러그인이 요청한 헤더를 그대로 허용한다. 계약에 필요한 것만 적는다.
+    methods: ['GET', 'HEAD', 'POST'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Requested-With'],
     exposedHeaders: ['Retry-After'],
   });
   // CORS 다음에 등록해 429 응답에도 CORS 헤더가 붙게 한다.

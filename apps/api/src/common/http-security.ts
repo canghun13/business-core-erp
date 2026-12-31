@@ -79,7 +79,7 @@ export function sendProblem(response: GuardResponse, status: number): void {
 }
 
 /** 모든 응답에 헤더를 붙이고, 제한을 넘은 요청은 여기서 429로 끝낸다. */
-export function createRequestGuard(limit: number) {
+export function createRequestGuard(limit: number, hstsMaxAge: number | null = null) {
   const hit = createRateLimiter(limit);
 
   /** 응답을 보냈으면 true. */
@@ -90,6 +90,10 @@ export function createRequestGuard(limit: number) {
     response.setHeader('x-frame-options', 'DENY');
     response.setHeader('referrer-policy', 'no-referrer');
     response.setHeader('content-security-policy', docs ? DOCS_CSP : API_CSP);
+    // 이 호스트에만 적용한다. includeSubDomains와 preload는 넣지 않는다.
+    if (hstsMaxAge !== null) {
+      response.setHeader('strict-transport-security', `max-age=${hstsMaxAge}`);
+    }
     if (!docs) response.setHeader('cache-control', 'no-store');
 
     // 호스팅의 상태 점검은 제한하지 않는다. DB를 조회하지 않는 경로다.

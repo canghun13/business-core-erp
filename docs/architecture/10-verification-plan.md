@@ -385,6 +385,37 @@ PR #14(`482a34d`) 병합 후 `main` CI와 Render 자동 배포가 성공했다. 
 
 검토: [09](09-operations.md#프록시-주소와-전달-헤더-검증)의 공식 근거, Fastify 재현, 권장 방안. 이 작업에서 임시 진단 코드·테스트·스크립트를 제거했고 `TRUST_PROXY`와 요청 제한은 바꾸지 않았다.
 
+### 2026-12-31, 운영 HTTP 보안(U21·U22)
+
+대상 `https://business-core-erp-api.onrender.com`(수정 전 배포). DB를 쓰는 경로는 부르지 않았고 요청은 `GET /health/live` 1건, preflight 4건, HTTP 접속 1건이다. 같은 요청을 같은 공개 설정의 로컬 빌드에 보내 헤더의 출처를 비교했다.
+
+| 출처 | 헤더 |
+| --- | --- |
+| 애플리케이션 | `Access-Control-*`, `Vary: Origin`, `Cache-Control`, `Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`, `X-Frame-Options` |
+| Render 앞단(로컬에는 없음) | `server: cloudflare`, `cf-*`, `rndr-id`, `x-render-origin-server`, `alt-svc`, 압축(`content-encoding`, `Vary: Accept-Encoding`), HTTP→HTTPS 301 |
+
+| 확인(수정 전 운영) | 결과 |
+| --- | --- |
+| `Strict-Transport-Security` | **모든 응답에 없음**(301 포함). hstspreload.org 조회에서 `onrender.com`은 `unknown`(목록에 없음) |
+| 허용 Origin `https://canghun13.github.io`의 preflight | 204, origin 일치, credentials, 메서드 `GET,HEAD,POST` |
+| `DELETE` preflight | 허용 목록에 없어 브라우저가 차단 |
+| 임의 헤더 `x-not-allowed` preflight | **요청 헤더를 그대로 허용** |
+| 비허용 Origin preflight | `Access-Control-Allow-Origin` 없음(차단) |
+
+| 수정(로컬) | 확인 |
+| --- | --- |
+| 허용 메서드·요청 헤더 명시 | 단위·통합 테스트: 임의 헤더·`DELETE`를 반사하지 않음 |
+| `HSTS_MAX_AGE` 설정 시 HSTS | 기본 없음, 설정 시 200·404·429에 있음, 잘못된 값은 기동 거부 |
+| `npm run check`, 기존 E2E 2건(브라우저의 교차 origin 호출 포함), `render.yaml` 스키마 | 성공 |
+
+**배포 후 확인(미완료):**
+
+- [ ] 병합 커밋의 CI 성공과 Render 자동 배포
+- [ ] Blueprint Manual sync로 `HSTS_MAX_AGE` 반영
+- [ ] `GET /health/live`의 `Strict-Transport-Security: max-age=31536000`
+- [ ] 임의 헤더 preflight의 허용 목록이 고정 4개
+- [ ] GitHub Pages 화면에서 API 호출 성공(`VITE_API_BASE_URL` 설정 여부 포함)
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -409,8 +440,8 @@ PR #14(`482a34d`) 병합 후 `main` CI와 Render 자동 배포가 성공했다. 
 | U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |
 | U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
 | U20 | 절전 복귀 안내 화면 미구현 | 첫 요청에 약 1분이 걸린다(문서 확인). [09](09-operations.md#5-요청-제한-시작값)의 안내 화면 설계만 있다 | 미구현. API 연동 때 구현·확인 |
-| U21 | 공개 API에 HSTS 없음 | [04](04-security-and-access.md#11-api-보안-기반)는 TLS 종단 프록시에서 설정하는 설계인데 Render에서는 그 프록시를 설정하지 않는다. HTTP는 301로 이동한다 | 미해결. 앱에서 붙일지 결정 필요 |
-| U22 | preflight 응답에 보안 헤더 없음, 허용 메서드 `GET,HEAD,POST` | 본문 없는 204라 영향은 낮다. `PUT`·`PATCH`·`DELETE` API를 만들면 교차 origin에서 차단된다 | 업무 API 추가 때 정함 |
+| U21 | 공개 API에 HSTS 없음 | `HSTS_MAX_AGE`로 붙이도록 수정했다. 운영에는 아직 없다 | 배포·Manual sync 후 확인 필요 |
+| U22 | CORS 정책과 preflight | 요청 헤더 반사는 수정했다. preflight의 보안 헤더 없음은 본문 없는 204라 그대로 둔다. `PUT`·`PATCH`·`DELETE`는 계약에 없어 허용하지 않는다 | 배포 후 확인 필요. 계약이 늘면 허용 목록을 고침 |
 
 ## 3. 검사 구분
 

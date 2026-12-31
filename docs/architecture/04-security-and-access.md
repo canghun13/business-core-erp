@@ -61,6 +61,8 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 
 - 허용 origin은 환경별 정확한 목록. 와일드카드·요청 origin 반사 금지.
 - `credentials`는 허용 origin에만. 허용 메서드·헤더를 명시한다.
+- 현재 허용 메서드는 `GET`, `HEAD`, `POST`, 요청 헤더는 `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Requested-With`다([app.ts](../../apps/api/src/app.ts)). 계약에 메서드나 헤더가 늘면 함께 고친다.
+- 브라우저는 `Access-Control-Allow-Origin`이 없으면 응답을 막는다. 플러그인은 비허용 origin에도 `Access-Control-Allow-Credentials`와 메서드 목록을 보내며 preflight 상태는 204다.
 - `https://<계정>.github.io` origin은 경로를 구분하지 않으므로 **같은 계정의 모든 Pages 사이트가 같은 origin**이다. 그 계정에 신뢰할 수 없는 스크립트를 게시하지 않는다.
 
 ## 7. CSRF
@@ -135,10 +137,13 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 | `Referrer-Policy` | `no-referrer` |
 | `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'`. Swagger UI(`/api/docs`)만 같은 origin 자원, 인라인 스타일, `data:` 이미지를 허용 |
 | `Cache-Control` | `no-store`(Swagger UI 제외) |
+| `Strict-Transport-Security` | `HSTS_MAX_AGE`를 설정한 배포에서만 `max-age=<값>`. `includeSubDomains`·`preload` 없음 |
 
 CORS preflight(`OPTIONS`) 응답은 CORS 처리에서 끝나므로 위 헤더가 붙지 않는다(본문 없는 204).
 
-`Strict-Transport-Security`는 API가 TLS를 종단하지 않으므로 붙이지 않는다. 자체 서버에서는 TLS를 종단하는 프록시에서 설정한다. web(Pages)의 meta CSP는 8절의 설계이며 아직 적용하지 않았다(V5).
+HSTS는 HTTPS로만 서비스하는 호스트에서 켠다. Render 앞단은 HSTS를 붙이지 않고 `onrender.com`은 preload 목록에 없어 앱에서 설정한다(2026-12-31). TLS를 종단하는 프록시에서 설정하는 서버는 `HSTS_MAX_AGE`를 비운다. 앞단이 직접 만드는 HTTP→HTTPS 301과 preflight에는 붙지 않는다. 되돌리려면 `0`을 한동안 보낸 뒤 제거한다.
+
+web(Pages)의 meta CSP는 8절의 설계이며 아직 적용하지 않았다(V5).
 
 ### 오류와 로그
 

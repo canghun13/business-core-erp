@@ -157,6 +157,7 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 | `DATABASE_POOL_SIZE` | `5` | render.yaml |
 | `CORS_ORIGINS` | `https://canghun13.github.io` (경로·끝 `/` 없음) | render.yaml |
 | `API_DOCS_ENABLED` | `false` | render.yaml |
+| `HSTS_MAX_AGE` | `31536000`(초) | render.yaml. **병합 후 Manual sync 필요**([04](04-security-and-access.md#11-api-보안-기반)) |
 | `TRUST_PROXY` | **설정하지 않는다.** [아래](#프록시와-요청-제한) | — |
 | `PORT` | Render가 지정(기본 `10000`) | 설정하지 않는다 |
 | `NODE_ENV`, `NODE_OPTIONS` | `production`, `--max-old-space-size=384` | Dockerfile |
