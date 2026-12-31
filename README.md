@@ -13,7 +13,7 @@ Multi-tenant ERP system for small and medium-sized businesses
 | api | NestJS 12.8 (Fastify) · Prisma 7.10.1 (`mysql`, MariaDB 어댑터) · OpenAPI |
 | 품질 | Jest 30.5.2 · Playwright 1.66.1 · ESLint 10.17 · Prettier 3.10 |
 
-배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다(아직 배포하지 않음. web의 [Pages 배포 워크플로](#github-pages-배포)는 준비했다).
+배포 대상은 GitHub Pages + Render Free + TiDB Cloud Starter다. web은 [GitHub Pages](#github-pages-배포)에 배포했다. API는 [Render 설정](#render-배포)만 준비했고 서비스는 아직 만들지 않았다. API와 DB를 쓰는 공개 시연은 아직 없다.
 
 ## 실행
 
@@ -107,6 +107,13 @@ docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
 | `RATE_LIMIT_PER_MINUTE` | `30` | IP당. `/health/live` 제외 |
 | `TRUST_PROXY` | 없음(신뢰 안 함) | 프록시 주소·CIDR. 프록시 뒤에서는 설정해야 사용자별로 제한된다([04](docs/architecture/04-security-and-access.md#11-api-보안-기반)) |
 
+### Render 배포
+
+[render.yaml](render.yaml)이 이 Dockerfile을 Render Free에 배포하는 설정이다. `main`의 CI가 모두 통과한 커밋 중 API에 영향을 주는 변경만 자동 배포한다. 서비스 생성, 환경 변수, 실패 대응, 다른 호스팅으로의 이전은 [09](docs/architecture/09-operations.md#render-백엔드-배포)를 따른다.
+
+- 생성 직후 Blueprint의 **Auto Sync를 No**로 바꾼다. 켜 두면 `render.yaml` 변경이 CI와 관계없이 반영될 수 있다.
+- `DATABASE_URL`(`erp_app`)은 Render Dashboard에만 입력한다.
+
 ### 환경 변수
 
 기본값만으로 시작 화면과 `/health/live`가 동작한다. 바꿀 때만 [apps/api/.env.example](apps/api/.env.example), [apps/web/.env.example](apps/web/.env.example)을 같은 폴더의 `.env`로 복사한다.
@@ -169,5 +176,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0006](docs/adr/0006-free-hosting-and-environments.md) | 무료 호스팅과 환경 |
 | [ADR-0007](docs/adr/0007-credential-management-sops-age.md) | 인증정보 관리와 DB 계정 |
 | [ADR-0008](docs/adr/0008-openapi-type-generation.md) | web의 API 타입 생성 |
+| [ADR-0009](docs/adr/0009-render-deployment.md) | Render 배포 방식 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.

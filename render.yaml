@@ -1,0 +1,47 @@
+# Render Blueprint. 배포 설정만 담으며 비밀값을 적지 않는다.
+# 절차는 docs/architecture/09-operations.md, 결정은 docs/adr/0009-render-deployment.md.
+services:
+  - type: web
+    name: business-core-erp-api
+    runtime: docker
+    # 생략하면 유료 플랜이 기본값이다.
+    plan: free
+    # TiDB(도쿄)에 가장 가까운 Render 리전. 서비스를 만든 뒤에는 바꿀 수 없다.
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # DB를 조회하지 않는다. /health/ready 를 지정하면 DB 장애 때 재시작이 반복되고 RU를 쓴다.
+    healthCheckPath: /health/live
+    # GitHub의 검사가 모두 통과한 커밋만 배포한다.
+    autoDeployTrigger: checksPass
+    # .dockerignore가 이미지에 넣는 파일이 바뀔 때만 배포한다. 목록을 함께 고친다.
+    buildFilter:
+      paths:
+        - Dockerfile
+        - .dockerignore
+        - .npmrc
+        - package.json
+        - package-lock.json
+        - tsconfig.base.json
+        - apps/api/package.json
+        - apps/api/tsconfig.json
+        - apps/api/tsconfig.build.json
+        - apps/api/nest-cli.json
+        - apps/api/prisma.config.ts
+        - apps/api/prisma/**
+        - apps/api/src/**
+        - apps/web/package.json
+        - e2e/package.json
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://canghun13.github.io
+      - key: API_DOCS_ENABLED
+        value: 'false'
+      - key: DATABASE_SSL
+        value: 'true'
+      - key: DATABASE_POOL_SIZE
+        value: '5'
+      # 처음 만들 때 Dashboard에서 입력한다. 런타임 계정(erp_app)만 쓴다.
+      - key: DATABASE_URL
+        sync: false
