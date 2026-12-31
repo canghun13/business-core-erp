@@ -157,7 +157,7 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 | `DATABASE_POOL_SIZE` | `5` | render.yaml |
 | `CORS_ORIGINS` | `https://canghun13.github.io` (경로·끝 `/` 없음) | render.yaml |
 | `API_DOCS_ENABLED` | `false` | render.yaml |
-| `HSTS_MAX_AGE` | `31536000`(초) | render.yaml. **병합 후 Manual sync 필요**([04](04-security-and-access.md#11-api-보안-기반)) |
+| `HSTS_MAX_AGE` | `31536000`(초) | render.yaml([04](04-security-and-access.md#11-api-보안-기반)) |
 | `TRUST_PROXY` | **설정하지 않는다.** [아래](#프록시와-요청-제한) | — |
 | `PORT` | Render가 지정(기본 `10000`) | 설정하지 않는다 |
 | `NODE_ENV`, `NODE_OPTIONS` | `production`, `--max-old-space-size=384` | Dockerfile |
@@ -179,7 +179,7 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 7. 배정된 주소로 확인한다. `/health/live` 200, `/health/ready` 200.
 8. GitHub 저장소 변수 `VITE_API_BASE_URL`에 그 주소를 넣고 CI를 `main`에서 수동 실행한다([Pages 배포](#github-pages-배포)). 주소를 추측해 미리 넣지 않는다.
 
-이후 `render.yaml`을 바꾸면 `main`의 CI 통과를 확인하고 Blueprint에서 Manual sync를 누른다. **수동 배포(Manual Deploy, Manual sync)는 대상 `main` 커밋의 CI 성공을 확인한 뒤에만 실행한다.** Render가 검사를 대신 확인한다고 가정하지 않는다. 배포 대상 커밋이 확인한 커밋과 같은지도 본다.
+**Blueprint Manual sync는 `render.yaml`을 바꾼 때에만 필요하다.** Auto Sync가 꺼져 있어 누르지 않으면 바뀐 설정(환경 변수 등)이 서비스에 반영되지 않는다. 코드·Dockerfile만 바꾼 변경은 자동 배포 대상이며 sync가 필요 없다. `render.yaml`을 바꾼 경우에는 `main`의 CI 통과를 확인하고 sync한 뒤 값이 반영됐는지 확인한다. **수동 배포(Manual Deploy, Manual sync)는 대상 `main` 커밋의 CI 성공을 확인한 뒤에만 실행한다.** Render가 검사를 대신 확인한다고 가정하지 않는다. 배포 대상 커밋이 확인한 커밋과 같은지도 본다.
 
 #### 실패 대응
 

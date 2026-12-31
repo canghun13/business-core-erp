@@ -408,13 +408,30 @@ PR #14(`482a34d`) 병합 후 `main` CI와 Render 자동 배포가 성공했다. 
 | `HSTS_MAX_AGE` 설정 시 HSTS | 기본 없음, 설정 시 200·404·429에 있음, 잘못된 값은 기동 거부 |
 | `npm run check`, 기존 E2E 2건(브라우저의 교차 origin 호출 포함), `render.yaml` 스키마 | 성공 |
 
-**배포 후 확인(미완료):**
+**배포 후 확인(2026-12-31):** PR #16 병합(`9dc1864`), `main` Actions 성공. 배포 경과는 사용자가 전달한 결과다.
 
-- [ ] 병합 커밋의 CI 성공과 Render 자동 배포
-- [ ] Blueprint Manual sync로 `HSTS_MAX_AGE` 반영
-- [ ] `GET /health/live`의 `Strict-Transport-Security: max-age=31536000`
-- [ ] 임의 헤더 preflight의 허용 목록이 고정 4개
-- [ ] GitHub Pages 화면에서 API 호출 성공(`VITE_API_BASE_URL` 설정 여부 포함)
+| 배포 | 결과 |
+| --- | --- |
+| 자동 배포 | **실패 처리:** 기동 지연으로 8분 3초에 취소. **원인 미확정** |
+| 수동 재배포 | 28.3초에 성공 |
+| Blueprint Manual sync와 `HSTS_MAX_AGE` 생성 후 재배포 | 31.1초에 성공 |
+
+운영 확인(05:50 UTC, 직접 실행). 조회 요청만 보냈고 데이터와 설정은 바꾸지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `/health/live` 200, 없는 경로 404 | `Strict-Transport-Security: max-age=31536000` |
+| 허용 Origin의 임의 헤더·`DELETE` preflight | 헤더 목록은 고정 4개, 메서드는 `GET, HEAD, POST` |
+| 비허용 Origin preflight | `Access-Control-Allow-Origin` 없음 |
+| Chromium에서 GitHub Pages 화면 | "API 정상", `GET /health/live` 200, 오류 없음(`VITE_API_BASE_URL` 반영 확인) |
+| 같은 화면에서 임의 헤더를 붙인 요청 | 브라우저가 차단 |
+
+**확인하지 않은 범위:**
+
+- 429 응답의 HSTS: 요청 제한을 소진하지 않으려고 운영에서 보내지 않았다. 로컬 테스트로만 확인했다.
+- Chromium 외 브라우저.
+- 절전 복귀: 서버가 깨어 있는 상태에서만 확인했다.
+- 자동 배포의 정상 완료(V6, U16). 다음 자동 배포에서 확인하고, 다시 지연되면 배포 로그의 기동 구간을 본다.
 
 ## 2-2. 미해결 사항
 
@@ -435,13 +452,13 @@ PR #14(`482a34d`) 병합 후 `main` CI와 Render 자동 배포가 성공했다. 
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
 | U14 | GitHub Pages 실제 화면 | 워크플로와 배포는 성공했고 상태 코드만 확인했다 | 브라우저의 하위 경로·새로고침 확인 필요 |
 | U15 | web의 meta CSP 미적용 | Pages는 응답 헤더를 설정할 수 없다([04](04-security-and-access.md#8-xss) 설계) | 미해결(V5) |
-| U16 | Render 배포 동작 | 서비스는 응답한다. 빌드 시간, 콜드 스타트, 자원, `checksPass`, Manual Deploy·최초 생성의 검사 확인 여부, Auto Sync 설정 | 미확인(V6) |
+| U16 | Render 배포 동작 | 서비스는 응답한다. `9dc1864`의 자동 배포는 기동 지연으로 취소했고 원인은 미확정이다. 콜드 스타트, 자원, `checksPass` 세부 동작, Manual Deploy·최초 생성의 검사 확인 여부도 남았다 | 미확인(V6). 다음 자동 배포에서 확인 |
 | U17 | (U9와 중복) | U9와 같은 문제를 따로 등록했다 | U9로 통합 |
 | U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |
 | U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
-| U20 | 절전 복귀 안내 화면 미구현 | 첫 요청에 약 1분이 걸린다(문서 확인). [09](09-operations.md#5-요청-제한-시작값)의 안내 화면 설계만 있다 | 미구현. API 연동 때 구현·확인 |
-| U21 | 공개 API에 HSTS 없음 | `HSTS_MAX_AGE`로 붙이도록 수정했다. 운영에는 아직 없다 | 배포·Manual sync 후 확인 필요 |
-| U22 | CORS 정책과 preflight | 요청 헤더 반사는 수정했다. preflight의 보안 헤더 없음은 본문 없는 204라 그대로 둔다. `PUT`·`PATCH`·`DELETE`는 계약에 없어 허용하지 않는다 | 배포 후 확인 필요. 계약이 늘면 허용 목록을 고침 |
+| U20 | 실제 절전 복귀 검증 | 시작 화면의 안내("서버가 잠들어 있으면 1분 정도 걸릴 수 있습니다")는 **구현돼 있다**([StartPage.tsx](../../apps/web/src/features/start/StartPage.tsx)). 앞서 "미구현"으로 적은 것은 잘못이다. 복귀 시간과 그동안의 화면은 확인하지 않았다 | 미완료. 절전 상태에서 확인(V6) |
+| U21 | 공개 API의 HSTS | `max-age=31536000`을 운영에서 확인했다(2026-12-31). 429 응답은 운영에서 확인하지 않았다 | **해결** |
+| U22 | CORS 정책과 preflight | 허용 메서드·헤더 고정과 차단을 운영에서 확인했다(2026-12-31, Chromium). preflight에 보안 헤더가 없는 것은 본문 없는 204라 그대로 둔다 | **해결**. 계약이 늘면 허용 목록을 고침 |
 
 ## 3. 검사 구분
 
