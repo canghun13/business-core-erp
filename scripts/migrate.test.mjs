@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import * as mariadb from 'mariadb';
 
@@ -200,6 +201,27 @@ describe('입력과 명령', () => {
       assert.ok(!screen.includes('hidden-value'));
     },
   );
+});
+
+test('U6 시험: 단계의 공통 마이그레이션은 같고 정리 SQL은 시험 테이블만 지운다', () => {
+  const root = fileURLToPath(new URL('../apps/api/test/u6-trial/', import.meta.url));
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  const base = 'migrations/20270102000000_u6_trial_base/migration.sql';
+  const note = 'migrations/20270102000100_u6_trial_note/migration.sql';
+  // 체크섬은 파일 바이트 기준이다. 다르면 뒤 단계의 deploy가 이력과 어긋난다.
+  for (const stage of [2, 3, 4])
+    assert.equal(read(`stage${stage}/${base}`), read(`stage1/${base}`));
+  assert.equal(read(`stage4/${note}`), read(`stage3/${note}`));
+  assert.notEqual(read(`stage2/${note}`), read(`stage3/${note}`));
+  const dropped = ['cleanup-tables.sql', 'cleanup-history.sql'].flatMap((file) =>
+    [...read(file).matchAll(/^DROP TABLE (?:IF EXISTS )?`(\w+)`;$/gm)].map((match) => match[1]),
+  );
+  assert.deepEqual(dropped, [
+    'u6_trial_line',
+    'u6_trial_balance',
+    'u6_trial_item',
+    '_prisma_migrations',
+  ]);
 });
 
 test('프로세스 계보와 소켓 표 해석', () => {
