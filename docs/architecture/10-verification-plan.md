@@ -819,6 +819,38 @@ GitHub 공개 API(읽기)와 Render·GitHub 공식 문서를 확인했다. **실
 - Manual Deploy·deploy hook·Blueprint sync·Rollback이 검사를 확인하는지. 문서에 설명이 없으므로 확인하지 않는다고 보고 [09](09-operations.md#서비스-생성)의 수동 확인을 따른다.
 - `pages` concurrency 대기열에서 밀려 취소되는 경우(배포 세 건이 겹칠 때)와 연속 커밋의 배포 순서.
 
+### 2027-01-01, Render Rollback과 자동 배포 재개(U19)
+
+**Rollback, 재배포, 설정 변경을 실행하지 않았고** Render Dashboard를 보지 않았다. DB에 접속하지 않았다. 절차는 [09](09-operations.md#되돌리기와-자동-배포-재개)에 있다.
+
+| 내용 | 근거 |
+| --- | --- |
+| Rollback은 이전 산출물을 쓰고 빌드하지 않는다. 환경 변수도 대상 배포의 값이 된다. 저장된 설정은 덮어쓰지 않는다 | Render 문서 [Rollbacks](https://render.com/docs/rollbacks) |
+| Rollback은 실패해도 자동 배포를 끈다. Settings에서 다시 켜면 연결 브랜치의 최신 커밋을 배포한다(시점 설명 없음) | Rollbacks, [Deploys](https://render.com/docs/deploys) |
+| Dashboard·deploy hook의 특정 커밋 배포는 자동 배포를 끄고, CLI·API는 끄지 않는다. 이 경로들의 CI 검사 적용은 **설명이 없다** | Deploys |
+| Free 산출물은 현재 Live가 아니면 7일 뒤 만료, Hobby는 직전 5개 보관 | Rollbacks |
+| 빌드 시간 월 500분. 결제 수단 없이 소진하면 새 빌드가 막힌다 | [Free](https://render.com/docs/free), [요금](https://render.com/pricing) |
+| Blueprint sync는 Dashboard에서 바꾼 값이 `render.yaml`과 다르면 덮어쓴다. `autoDeployTrigger`에 적용하면 Rollback이 끈 자동 배포가 다시 켜진다 | [IaC 문서](https://render.com/docs/infrastructure-as-code)의 일반 규칙에서 **추론** |
+| `render.yaml`은 `autoDeployTrigger: checksPass`, `DATABASE_URL`은 `sync: false` | 설정 확인 |
+| API의 GitHub 배포 기록: 최신 `88c3b98`, 직전 `e04b17b`(2027-01-01 01:23:45 UTC, 계정 전환 재배포), 그 전은 `c514c4b` 이하 | GitHub 공개 API **관찰**. Dashboard의 배포 목록과 대조하지 않았다 |
+
+**발견:** [계정 전환](#2027-01-01-db-계정-통합-전환) 전의 배포로 Rollback하면 문서상 root의 `DATABASE_URL`이 되살아난다. [ADR-0010](../adr/0010-single-business-db-account.md)에 어긋나므로 09에서 금지했다. 코드와 설정은 바꾸지 않았다.
+
+**미검증(운영에서만 확인 가능):**
+
+- Rollback 후 Auto-Deploy가 Off가 되는지, 다시 켰을 때 최신 커밋이 배포되는 시점과 검사 대기 여부.
+- Rollback이 `DATABASE_URL`을 실제로 되돌리는지, Blueprint sync가 자동 배포를 다시 켜는지. 두 항목은 **시험 목적으로 실행하지 않는다.**
+- [U18](#2027-01-01-pages-실패와-api-배포-관문u18)의 수동 경로가 검사를 확인하는지. 문서에 설명이 없다는 점은 그대로다.
+
+**운영 검증 절차(미실행, 사용자 승인·실행):** 자동 배포 재개까지의 왕복을 한 번 확인한다.
+
+1. 전제: `main`의 CI 성공, 진행 중인 배포 없음, 빌드 시간 여유. 대상 `e04b17b`의 Rollback 버튼이 켜져 있음(산출물은 2027-01-08 무렵 만료될 수 있다). 그 뒤에는 계정 전환 이후의 직전 배포를 대상으로 한다.
+2. 09의 절차대로 Rollback하고, Auto-Deploy 표시, `live`·`ready` 200, 계정 이름을 기록한다. `e04b17b`와 `88c3b98`의 차이는 오류 응답 계약이며 지금의 web은 `/health/live`만 호출한다.
+3. Auto-Deploy를 After CI Checks Pass로 켜고, 배포가 시작되는지와 그 커밋·시각을 기록한다. 시작되지 않으면 Deploy latest commit을 실행한다.
+4. 배포 커밋, `live`·`ready`, 공개 화면, Auto-Deploy 표시를 확인한다.
+
+복구 가능성: 현재 코드는 `main`에 있어 Deploy latest commit으로 돌아올 수 있고, 빌드가 막히면 돌아올 수 없으므로 1의 여유 확인이 필요하다. 비용은 0원이며 복귀 배포가 빌드하면 빌드 시간을 쓴다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -841,7 +873,7 @@ GitHub 공개 API(읽기)와 Render·GitHub 공식 문서를 확인했다. **실
 | U16 | Render 배포 동작 | 서비스는 응답한다. `9dc1864`의 자동 배포는 기동 지연으로 취소했고 원인은 미확정이다. `c514c4b`의 자동 배포는 정상 완료했다([관찰](#2026-12-31-운영-절전-복귀와-자동-배포-관찰u20u16)). 그때의 0초 표시 원인, 자원, `checksPass` 세부 동작, Manual Deploy·최초 생성의 검사 확인 여부가 남았다. 콜드 스타트는 복귀 1회만 관찰했다 | 일부 확인(V6). 지연이 다시 생기면 배포 로그의 기동 구간을 본다 |
 | U17 | (U9와 중복) | U9와 같은 문제를 따로 등록했다 | U9로 통합 |
 | U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 실패 시의 차단은 실제 Render에서 관찰하지 못했다 | **일부 확인**([기록](#2027-01-01-pages-실패와-api-배포-관문u18)). 실패·취소가 처음 생기면 Render 배포 여부와 복구 배포를 확인한다 |
-| U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
+| U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끄고, 계정 전환 전 배포로 되돌리면 root 접속값이 되살아난다(문서 확인) | **절차 문서화, 운영 미검증**([기록](#2027-01-01-render-rollback과-자동-배포-재개u19)). 승인 후 Rollback과 재개를 한 번 실행해 확인 |
 | U20 | 실제 절전 복귀 검증 | `c514c4b` 운영에서 안내 뒤 수동 조작 없이 연결됐다([관찰](#2026-12-31-운영-절전-복귀와-자동-배포-관찰u20u16)). 503·429 재시도 경로는 운영에서 발생하지 않아 미검증이며, 앞선 실패의 원인은 미확정이다 | **절전 복귀 검증 성공**(2026-12-31, 1회) |
 | U21 | 공개 API의 HSTS | `max-age=31536000`을 운영에서 확인했다(2026-12-31). 429 응답은 운영에서 확인하지 않았다 | **해결** |
 | U22 | CORS 정책과 preflight | 허용 메서드·헤더 고정과 차단을 운영에서 확인했다(2026-12-31, Chromium). preflight에 보안 헤더가 없는 것은 본문 없는 204라 그대로 둔다 | **해결**. 계약이 늘면 허용 목록을 고침 |
