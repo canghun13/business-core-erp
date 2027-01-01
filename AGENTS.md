@@ -37,6 +37,7 @@
 - web의 API 타입은 OpenAPI 문서에서 생성한다([02](docs/architecture/02-api-contract.md#6-openapi), [ADR-0008](docs/adr/0008-openapi-type-generation.md)). 계약을 바꾸면 `npm run api:types`로 다시 만들어 함께 커밋하고, 생성 파일은 직접 고치지 않는다.
 - 요청 DTO의 모든 필드에 `@ApiProperty`(선택 필드는 `@ApiPropertyOptional`)를 선언한다. NestJS Swagger 플러그인을 쓰지 않으므로 없으면 타입에서 빠진다.
 - 모든 성공 응답(204 제외)에 `@ApiOkResponse`·`@ApiCreatedResponse` 등으로 `type` 또는 `schema`를 지정한다. 금액·수량은 문자열 스키마로 적는다.
+- 오류 응답은 `@ApiProblemResponse(상태)`로 선언한다([02](docs/architecture/02-api-contract.md#4-오류)).
 - web의 호출 경로는 `satisfies keyof ApiEndpoints`로 적고 요청·응답 타입을 `ApiEndpoints`에서 가져온다.
 
 ### 데이터 무결성

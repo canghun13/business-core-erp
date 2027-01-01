@@ -1,11 +1,16 @@
 // OpenAPI 문서(apps/api/dist/openapi.json)에서 web의 API 타입을 만든다.
 //   node scripts/api-types.mjs           src/shared/api/schema.ts를 쓴다
 //   node scripts/api-types.mjs --check   커밋된 파일과 다르면 실패한다
+//   --spec=<파일> --out=<파일>           다른 문서로 생성한다(계약 테스트)
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { generateApi } from 'swagger-typescript-api';
 
-const source = new URL('../../api/dist/openapi.json', import.meta.url);
-const target = new URL('../src/shared/api/schema.ts', import.meta.url);
+const { values: args } = parseArgs({
+  options: { check: { type: 'boolean' }, spec: { type: 'string' }, out: { type: 'string' } },
+});
+const source = args.spec ?? new URL('../../api/dist/openapi.json', import.meta.url);
+const target = args.out ?? new URL('../src/shared/api/schema.ts', import.meta.url);
 const spec = JSON.parse(readFileSync(source, 'utf8'));
 
 // 응답 스키마가 없으면 타입이 any가 되어 계약 변경을 놓친다.
@@ -22,6 +27,31 @@ for (const [path, item] of Object.entries(spec.paths)) {
 }
 if (undocumented.length > 0) {
   console.error(`성공 응답의 스키마가 없는 API:\n${undocumented.join('\n')}`);
+  process.exit(1);
+}
+
+// 오류 응답은 problem+json 스키마를 선언한다(ApiProblemResponse).
+const untypedErrors = [];
+for (const [path, item] of Object.entries(spec.paths)) {
+  for (const method of METHODS.filter((name) => item[name])) {
+    for (const [code, response] of Object.entries(item[method].responses)) {
+      if (/^[45]/.test(code) && !response.content?.['application/problem+json']?.schema) {
+        untypedErrors.push(`${method.toUpperCase()} ${path} ${code}`);
+      }
+    }
+  }
+}
+if (untypedErrors.length > 0) {
+  console.error(`오류 응답의 스키마가 없는 API:\n${untypedErrors.join('\n')}`);
+  process.exit(1);
+}
+
+// @ApiProperty를 하나도 선언하지 않은 DTO는 필드가 없는 객체가 된다. 일부만 빠진 것은 알 수 없다.
+const empty = Object.entries(spec.components?.schemas ?? {})
+  .filter(([, schema]) => schema.type === 'object' && !Object.keys(schema.properties ?? {}).length)
+  .map(([name]) => name);
+if (empty.length > 0) {
+  console.error(`필드 선언이 없는 DTO: ${empty.join(', ')}`);
   process.exit(1);
 }
 
@@ -67,7 +97,7 @@ const content = [
   .join('\n')
   .replaceAll('\r\n', '\n');
 
-if (process.argv.includes('--check')) {
+if (args.check) {
   const current = existsSync(target) ? readFileSync(target, 'utf8').replaceAll('\r\n', '\n') : '';
   if (current !== content) {
     console.error('API 타입이 서버 계약과 다릅니다. `npm run api:types`를 실행해 커밋하세요.');
