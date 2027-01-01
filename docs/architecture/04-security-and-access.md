@@ -73,10 +73,35 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 ## 8. XSS
 
 - React 기본 이스케이프를 사용하고 `dangerouslySetInnerHTML`, `eval`, 사용자 입력 URL의 직접 링크를 금지한다(URL은 `http(s)`만 허용).
-- Pages는 응답 헤더를 설정할 수 없으므로 CSP를 `<meta>`로 넣는다: `default-src 'self'; script-src 'self'; connect-src 'self' <API>; object-src 'none'; base-uri 'self'`. Ant Design의 런타임 스타일 때문에 `style-src`에는 `'unsafe-inline'`이 필요할 것으로 예상한다(V5).
-- meta CSP는 `frame-ancestors`를 지원하지 않아 Pages에서는 클릭재킹 헤더 방어가 불가능하다. 자체 서버 이전 시 헤더로 적용한다.
+- web의 CSP는 아래 [web CSP](#web-csp)를 따른다.
 - CSV 내보내기는 수식 시작 문자(`= + - @`)를 무력화한다.
 - 외부 CDN 스크립트를 사용하지 않는다.
+
+### web CSP
+
+GitHub Pages는 응답 헤더를 설정할 수 없어 빌드할 때 `index.html`(과 복사본 `404.html`)에 `<meta http-equiv="Content-Security-Policy">`를 넣는다. 정책은 [csp.ts](../../apps/web/src/shared/csp.ts)에 있다.
+
+```text
+default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+font-src 'self'; connect-src 'self' <API origin>; object-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+| 지시어 | 근거 |
+| --- | --- |
+| `default-src 'none'` | 적지 않은 종류(frame, worker, media, manifest)는 모두 막는다. 필요해지면 그때 더한다 |
+| `script-src 'self'` | Vite 빌드는 외부 파일 스크립트뿐이다. 인라인, 이벤트 속성, `eval`을 허용하지 않는다 |
+| `style-src 'unsafe-inline'` | **유일한 인라인 허용.** Ant Design이 실행 중에 `<style>`을 넣는다. 정적 호스팅은 요청별 nonce를 만들 수 없고, 고정 nonce는 공개돼 방어가 되지 않는다. `theme.zeroRuntime`은 시험에서 `<style>` 주입이 남아 채택하지 않았다([기록](10-verification-plan.md#2027-01-01-web-csp-적용과-로컬-검증u15)) |
+| `img-src data:` | Vite가 작은 이미지를 `data:` URL로 넣는다 |
+| `connect-src` | `VITE_API_BASE_URL`의 origin만 더한다. 정하지 않으면 `http://localhost:3000`, 빈 값이나 상대 경로면 `'self'`뿐이다 |
+| `base-uri 'none'`, `form-action 'none'` | `<base>`와 브라우저 폼 전송을 쓰지 않는다. 쓰게 되면 함께 바꾼다 |
+
+- **환경 차이:** 빌드 결과(공개 Pages, `vite preview`, 자체 서버)에는 같은 정책이 들어가고 API origin만 다르다. Vite 개발 서버에는 넣지 않는다(인라인 preamble과 HMR WebSocket이 필요하다). 따라서 **CSP 위반은 개발 중에 드러나지 않고** E2E에서 확인한다.
+- **meta 방식의 한계:** `frame-ancestors`, `sandbox`, `report-uri`/`report-to`는 meta에서 무시되고 `Content-Security-Policy-Report-Only`는 meta로 쓸 수 없다. 따라서 Pages에서는 **클릭재킹을 막지 못하고** 위반 보고를 수집하지 않는다. 정책은 meta보다 뒤의 자원에만 적용된다.
+- `'self'`는 origin 단위라 같은 계정의 다른 Pages 사이트에 있는 스크립트도 허용한다([6절](#6-cors)의 origin 공유).
+- 스타일 인라인을 허용하므로 HTML이 주입되면 화면을 바꿀 수 있다. 외부 주소의 이미지·글꼴 요청은 막힌다. CSP는 페이지 이동(`location` 변경)을 이용한 유출은 막지 않는다.
+- 응답 헤더를 설정할 수 있는 서버로 옮기면 같은 정책을 헤더로 보내고 `frame-ancestors 'none'`을 더한다.
+
+API의 CSP는 [11절](#응답-헤더)의 응답 헤더다. JSON 응답은 `default-src 'none'; frame-ancestors 'none'`, HTML을 돌려주는 Swagger UI만 별도 정책이며 이번에 바꾸지 않았다.
 
 ## 9. 기타
 
@@ -157,7 +182,7 @@ CORS preflight(`OPTIONS`) 응답은 CORS 처리에서 끝나므로 위 헤더가
 
 HSTS는 HTTPS로만 서비스하는 호스트에서 켠다. Render 앞단은 HSTS를 붙이지 않고 `onrender.com`은 preload 목록에 없어 앱에서 설정한다(2026-12-31). TLS를 종단하는 프록시에서 설정하는 서버는 `HSTS_MAX_AGE`를 비운다. 앞단이 직접 만드는 HTTP→HTTPS 301과 preflight에는 붙지 않는다. 되돌리려면 `0`을 한동안 보낸 뒤 제거한다.
 
-web(Pages)의 meta CSP는 8절의 설계이며 아직 적용하지 않았다(V5).
+web(Pages)은 [meta CSP](#web-csp)를 쓴다.
 
 ### 오류와 로그
 

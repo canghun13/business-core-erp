@@ -716,6 +716,32 @@ Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고 �
 
 **결정:** U25는 **미해결**로 둔다. 인증정보 관리 정책과 ADR-0010은 바꾸지 않는다. **U25가 해결될 때까지 U6의 시험 테이블 마이그레이션을 포함한 실제 마이그레이션을 보류한다.** DB 스키마를 바꾸지 않는 검증(U5의 회사 PC·Linux, U9·U10·U14·U15 등)은 이 항목과 무관하게 진행할 수 있다.
 
+### 2027-01-01, web CSP 적용과 로컬 검증(U15)
+
+Windows 11, Node 24.21.0, Vite 8.4.6, antd 6.7.5, Playwright 1.66.1(Chromium). **공개 배포하지 않았다.** DB에 접속하지 않았다. 정책과 근거는 [04](04-security-and-access.md#web-csp)에 있다.
+
+**적용 전 상태(공개 환경, 읽기 요청):** Pages의 HTML에 meta CSP가 없고 응답 헤더에도 CSP·`X-Frame-Options`가 없다(HSTS는 있음). Render `/health/live`는 `default-src 'none'; frame-ancestors 'none'`을 보낸다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `style-src 'self'`만 쓴 시험(현재 방식) | 스타일이 막혀 화면이 깨짐(위반 14건·8건). 스크립트 위반은 없음 |
+| `theme.zeroRuntime` + `antd.css` 시험(채택하지 않음) | CSS 985KB(gzip 108KB)가 늘고 `<style>` 주입이 남아 위반 5건·3건 |
+| `npm run test:pages` | 5/5. 시작 화면·깊은 경로·새로고침·이동에서 위반 0건, 스타일 적용 |
+| 비허용 동작 차단(위 테스트 중 2건, `index.html`과 `404.html`) | 인라인·외부 스크립트, 이벤트 속성, 문자열 `setTimeout`(eval), 외부 이미지·CSS `url()`, `object`, `base`, 외부 `fetch`, 폼 전송 모두 차단. 실행·유출 없음 |
+| `npm run test:e2e`(빌드 + 실제 API, `localhost`) | 4/4. API 연결 성공, CORS 유지, 절전 해제 재시도와 다시 시도 버튼까지 위반 0건 |
+| 공개 API 주소로 `build:pages` | `connect-src 'self' https://business-core-erp-api.onrender.com`, `404.html` 동일 |
+| 개발 서버 HTML | meta 없음(의도) |
+| `npm run check` | 통과(CSP 생성 단위 테스트 포함) |
+
+**미검증:** 공개 Pages에서의 동작, Firefox·Safari·모바일, Linux·CI 실행, 화면에 아직 없는 Ant Design 컴포넌트(Modal, Table, Dropdown 등), Swagger UI 재확인(API는 바꾸지 않음).
+
+**배포 후 확인(U15 해결 조건):**
+
+1. `main` 병합 뒤 CI의 `pages-deploy` 성공을 확인한다.
+2. 공개 주소의 `/`와 임의의 깊은 경로 HTML에 meta가 있고 `connect-src`가 공개 API origin인지 본다.
+3. Chrome·Edge와 가능하면 Firefox·Safari에서 개발자 도구를 연 채 열어, CSP 오류 없이 화면 스타일이 적용되고 "API 정상"이 표시되는지 본다. 깊은 경로 새로고침과 "처음으로" 이동도 확인한다.
+4. 콘솔에서 `fetch('https://example.com')`이 CSP로 거부되는지 본다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -734,7 +760,7 @@ Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고 �
 | U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | web이 오류 `code`를 타입 검사 없이 다룬다 | 첫 업무 API에서 결정 |
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
 | U14 | GitHub Pages 실제 화면 | 워크플로와 배포는 성공했고 상태 코드만 확인했다 | 브라우저의 하위 경로·새로고침 확인 필요 |
-| U15 | web의 meta CSP 미적용 | Pages는 응답 헤더를 설정할 수 없다([04](04-security-and-access.md#8-xss) 설계) | 미해결(V5) |
+| U15 | web의 CSP | Pages는 응답 헤더를 설정할 수 없어 meta를 쓴다. 클릭재킹은 막지 못한다 | 적용·로컬 검증([기록](#2027-01-01-web-csp-적용과-로컬-검증u15)). **공개 배포 확인 전이라 미해결**(V5) |
 | U16 | Render 배포 동작 | 서비스는 응답한다. `9dc1864`의 자동 배포는 기동 지연으로 취소했고 원인은 미확정이다. `c514c4b`의 자동 배포는 정상 완료했다([관찰](#2026-12-31-운영-절전-복귀와-자동-배포-관찰u20u16)). 그때의 0초 표시 원인, 자원, `checksPass` 세부 동작, Manual Deploy·최초 생성의 검사 확인 여부가 남았다. 콜드 스타트는 복귀 1회만 관찰했다 | 일부 확인(V6). 지연이 다시 생기면 배포 로그의 기동 구간을 본다 |
 | U17 | (U9와 중복) | U9와 같은 문제를 따로 등록했다 | U9로 통합 |
 | U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |

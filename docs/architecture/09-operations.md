@@ -124,9 +124,10 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 | api만 바뀐 경우 | web도 다시 배포한다. 배포를 빠뜨리지 않기 위해 범위를 더 나누지 않는다 |
 | 순서 역전 | 그사이 `main`에 코드가 더 올라왔으면 건너뛴다. 문서만 더 올라왔으면 배포한다. 배포는 한 번에 하나만 한다 |
 | 권한 | 빌드는 `contents: read`, 배포만 `pages: write`·`id-token: write`. secret을 쓰지 않는다 |
-| 공개 빌드 | [pages-build.mjs](../../scripts/pages-build.mjs)가 API 주소 형식, 자산 경로, `404.html`, 인증정보로 보이는 문자열, 로컬 주소 잔존을 검사한다 |
+| 공개 빌드 | [pages-build.mjs](../../scripts/pages-build.mjs)가 API 주소 형식, 자산 경로, `404.html`, [CSP](04-security-and-access.md#web-csp)의 위치와 `connect-src`·`script-src`, 인증정보로 보이는 문자열, 로컬 주소 잔존을 검사한다 |
 | SPA 경로 | `404.html`은 `index.html`의 복사본이다. 직접 접근한 깊은 경로는 화면이 정상이어도 **HTTP 상태가 404**다 |
 
+- API 주소(`VITE_API_BASE_URL`)는 CSP의 `connect-src`에도 들어간다. 주소를 바꾸면 web을 다시 빌드·배포해야 한다.
 - 되돌리기: 문제 커밋을 `git revert`해 `main`에 올린다. 이전 실행을 다시 실행하면 위 조건 때문에 배포되지 않는다.
 - 새 커밋의 검사가 실패하면 그 전 커밋의 배포도 건너뛰었을 수 있다. 수정 커밋이 통과하면 함께 배포된다.
 - web을 먼저, API를 나중에 배포하는 순서가 되지 않게 한다. 계약이 바뀌면 [02](02-api-contract.md#6-openapi)의 호환 규칙을 따른다.

@@ -6,5 +6,5 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node"]
   },
-  "include": ["tests", "pages", "playwright.config.ts", "playwright.pages.config.ts"]
+  "include": ["csp.ts", "tests", "pages", "playwright.config.ts", "playwright.pages.config.ts"]
 }

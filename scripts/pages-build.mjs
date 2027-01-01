@@ -46,6 +46,14 @@ if (assets.length === 0 || assets.some((path) => !path.startsWith(`${base}assets
   fail(`index.html의 자산 경로가 ${base}assets/로 시작하지 않습니다.`);
 }
 
+// CSP는 첫 스크립트보다 앞에 있어야 하고, API 주소를 바꾸면 connect-src도 따라야 한다.
+const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(index);
+if (!csp || csp.index > index.indexOf('<script'))
+  fail('index.html의 스크립트 앞에 CSP가 없습니다.');
+const connect = `connect-src 'self'${api ? ` ${new URL(api).origin}` : ''};`;
+if (!csp[1].includes(connect)) fail('CSP의 connect-src가 API 주소와 다릅니다.');
+if (!csp[1].includes("script-src 'self';")) fail("CSP의 script-src는 'self'만 허용해야 합니다.");
+
 const SECRETS = [/mysql:\/\//, /AGE-SECRET-KEY/, /DATABASE_URL/, /:\/\/[^/\s"'`]+:[^/\s"'`@]+@/];
 const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
 for (const file of files) {

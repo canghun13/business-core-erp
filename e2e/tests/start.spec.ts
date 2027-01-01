@@ -1,9 +1,13 @@
 import { expect, test } from '@playwright/test';
+import { expectStyled, watchCsp } from '../csp.js';
 
-test('시작 화면이 API 상태를 표시한다', async ({ page }) => {
+test('시작 화면이 CSP 위반 없이 API 상태를 표시한다', async ({ page }) => {
+  const violations = await watchCsp(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Business Core ERP' })).toBeVisible();
   await expect(page.getByText('API 정상')).toBeVisible();
+  await expectStyled(page);
+  expect(await violations()).toEqual([]);
 });
 
 test('없는 경로는 안내 화면을 표시한다', async ({ page }) => {
@@ -31,6 +35,7 @@ test('서버가 깨어나는 동안 안내를 유지하고, 준비되면 정상 
 });
 
 test('계속 실패하면 정해진 시간 뒤에 멈추고, 다시 시도로 복구한다', async ({ page }) => {
+  const violations = await watchCsp(page);
   await page.clock.install();
   let up = false;
   let requests = 0;
@@ -59,4 +64,6 @@ test('계속 실패하면 정해진 시간 뒤에 멈추고, 다시 시도로 �
   await page.getByRole('button', { name: '다시 시도' }).click();
   await expect(page.getByText('API 정상')).toBeVisible();
   expect(requests).toBe(stopped + 1);
+  // 버튼의 클릭 효과까지 실행한 뒤에도 위반이 없다.
+  expect(await violations()).toEqual([]);
 });
