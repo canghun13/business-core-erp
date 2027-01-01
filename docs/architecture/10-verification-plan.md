@@ -793,6 +793,32 @@ Windows 11, Node 24.21.0, NestJS 12.8.0, @nestjs/swagger 12.2.0, swagger-typescr
 - 요청 헤더(`Idempotency-Key`)는 `ApiEndpoints`에 없다.
 - Linux·CI·Docker에서의 실행.
 
+### 2027-01-01, Pages 실패와 API 배포 관문(U18)
+
+GitHub 공개 API(읽기)와 Render·GitHub 공식 문서를 확인했다. **실패를 일으키지 않았고 배포를 실행하지 않았으며** Render Dashboard는 보지 않았다.
+
+**구조:** `check` → `image` → `pages-build` → `pages-deploy`가 [ci.yml](../../.github/workflows/ci.yml) 한 곳에 있어 GitHub Actions check suite 하나가 된다. Render는 [`checksPass`](../../render.yaml)로 그 커밋의 검사를 본다.
+
+| 상황 | `pages-*` 결과 | API 자동 배포 | 근거 |
+| --- | --- | --- | --- |
+| 정상 | success | 진행 | **관찰.** `88c3b98`, `c514c4b`, `a27989b`, `482a34d`, `9dc1864` |
+| `pages-deploy` 실패 | failure, suite도 failure | 차단 | suite의 failure는 **관찰**(`8658a94` 첫 시도, Render 서비스 생성 전). 차단은 문서 확인 |
+| `pages-build` 실패 | failure, `pages-deploy`는 skipped | 차단 | 문서 확인(실패가 하나라도 있으면 배포하지 않음) |
+| 작업 취소·시간 초과 | cancelled 등 | 차단 | 문서 확인(`success`·`neutral`·`skipped`만 통과) |
+| main에 더 새 코드가 있어 건너뜀 | skipped | 진행할 수 있음 | 문서 확인. 그 커밋의 검사는 통과한 것이다 |
+| 문서만 변경 | skipped | 배포 없음 | **관찰.** `f855d0d`는 suite success, Render 배포 기록 없음 |
+
+**나중에 생기는 check에 의한 우회:** `needs`로 대기하는 작업의 check는 앞 작업이 끝나야 생긴다(`8658a94`의 작업 생성 시각). Render 문서에는 이런 check를 기다리는지에 대한 설명이 없다. 위 5개 커밋에서 Render 배포 기록(GitHub Deployments)은 앞 작업이 끝난 때가 아니라 **suite 전체가 끝난 3~4초 뒤**에 생겼다. 성공 사례의 관찰이며 Render의 보증은 아니다. 실행 없는 `render` check suite는 `queued`로 남지만 배포를 막지 않았다.
+
+**판단:** 차단 동작은 [ADR-0009](../adr/0009-render-deployment.md)의 정책과 같아 워크플로와 `render.yaml`을 바꾸지 않았다. 설정 전제(워크플로 하나, `continue-on-error`·`workflow_run` 없음, `checksPass`)를 검사하는 테스트를 더했고, 전제를 깬 임시 복사본 3건에서 실패하는 것을 확인했다.
+
+**미검증:**
+
+- 서비스가 있는 상태에서 실패·취소한 커밋을 Render가 실제로 배포하지 않는지. 지금까지 `main`에 그런 커밋이 없다.
+- 차단된 API 변경이 뒤의 커밋이나 실패 작업 재실행으로 언제 배포되는지. 배포 필터의 비교 기준은 확인하지 못했다([대응](09-operations.md#실패-대응)).
+- Manual Deploy·deploy hook·Blueprint sync·Rollback이 검사를 확인하는지. 문서에 설명이 없으므로 확인하지 않는다고 보고 [09](09-operations.md#서비스-생성)의 수동 확인을 따른다.
+- `pages` concurrency 대기열에서 밀려 취소되는 경우(배포 세 건이 겹칠 때)와 연속 커밋의 배포 순서.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -814,7 +840,7 @@ Windows 11, Node 24.21.0, NestJS 12.8.0, @nestjs/swagger 12.2.0, swagger-typescr
 | U15 | web의 CSP | Pages는 응답 헤더를 설정할 수 없어 meta를 쓴다. 클릭재킹은 막지 못한다 | **해결**(2027-01-01). [로컬 검증](#2027-01-01-web-csp-적용과-로컬-검증u15)과 [공개 환경 확인](#2027-01-01-web-csp-공개-환경-확인u15). meta의 제약과 미검증 브라우저·컴포넌트는 남는다 |
 | U16 | Render 배포 동작 | 서비스는 응답한다. `9dc1864`의 자동 배포는 기동 지연으로 취소했고 원인은 미확정이다. `c514c4b`의 자동 배포는 정상 완료했다([관찰](#2026-12-31-운영-절전-복귀와-자동-배포-관찰u20u16)). 그때의 0초 표시 원인, 자원, `checksPass` 세부 동작, Manual Deploy·최초 생성의 검사 확인 여부가 남았다. 콜드 스타트는 복귀 1회만 관찰했다 | 일부 확인(V6). 지연이 다시 생기면 배포 로그의 기동 구간을 본다 |
 | U17 | (U9와 중복) | U9와 같은 문제를 따로 등록했다 | U9로 통합 |
-| U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 문서 확인만 했다 | 후속 검증. 실제 Render에서 확인하고 문제가 되면 게이트를 다시 정한다 |
+| U18 | Pages 배포 실패가 API 배포를 막음 | `checksPass`는 커밋의 검사 하나만 실패해도 배포하지 않는다. 실패 시의 차단은 실제 Render에서 관찰하지 못했다 | **일부 확인**([기록](#2027-01-01-pages-실패와-api-배포-관문u18)). 실패·취소가 처음 생기면 Render 배포 여부와 복구 배포를 확인한다 |
 | U19 | Rollback 후 자동 배포 재설정 | Rollback은 자동 배포를 끈다(문서 확인). 다시 켜는 것을 빠뜨리면 이후 커밋이 배포되지 않는다 | 후속 검증. 첫 배포 뒤 절차 확인 |
 | U20 | 실제 절전 복귀 검증 | `c514c4b` 운영에서 안내 뒤 수동 조작 없이 연결됐다([관찰](#2026-12-31-운영-절전-복귀와-자동-배포-관찰u20u16)). 503·429 재시도 경로는 운영에서 발생하지 않아 미검증이며, 앞선 실패의 원인은 미확정이다 | **절전 복귀 검증 성공**(2026-12-31, 1회) |
 | U21 | 공개 API의 HSTS | `max-age=31536000`을 운영에서 확인했다(2026-12-31). 429 응답은 운영에서 확인하지 않았다 | **해결** |

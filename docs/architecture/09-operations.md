@@ -144,7 +144,7 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 | 대상 | `main` 브랜치, 저장소 루트의 Dockerfile, Free 플랜, `singapore` |
 | 자동 배포 | 그 커밋의 GitHub 검사가 모두 통과한 뒤(`checksPass`). `success`, `skipped`, `neutral`이 통과다. 검사가 하나도 없거나 하나라도 실패하면 배포하지 않는다 |
 | 배포 필터 | 이미지에 영향을 주는 파일(`buildFilter`)이 바뀐 때만. 문서·web만 바뀌면 배포하지 않는다. [.dockerignore](../../.dockerignore)에 파일을 추가하면 함께 고친다 |
-| Pages와의 관계 | 같은 커밋의 Pages 배포가 실패해도 API 배포가 멈춘다 |
+| Pages와의 관계 | 같은 커밋의 `pages-build`·`pages-deploy`가 실패하거나 취소되면 API도 배포하지 않는다(실패·취소는 문서 확인, [U18](10-verification-plan.md#2027-01-01-pages-실패와-api-배포-관문u18)). `skipped`는 통과다. 이 관계는 작업이 모두 [ci.yml](../../.github/workflows/ci.yml) 한 곳에 있고 `continue-on-error`가 없는 데 의존하며, [ci-scope.test.mjs](../../scripts/ci-scope.test.mjs)가 확인한다 |
 | 상태 점검 | `/health/live`. 5초 안의 2xx·3xx가 정상이다 |
 | 마이그레이션 | 배포와 분리한다. 앱 기동과 Render의 배포 단계에서 실행하지 않는다 |
 
@@ -196,6 +196,7 @@ Dashboard의 Environment에서 `DATABASE_URL`에 붙여 넣고 재배포가 포�
 | 증상 | 확인 | 대응 |
 | --- | --- | --- |
 | 배포가 시작되지 않음 | 커밋의 검사 결과, 배포 필터에 해당하는 변경인지 | 검사를 고치거나 Manual Deploy(CI 성공 확인 후) |
+| Pages 작업이 실패·취소돼 API가 배포되지 않음 | 실패한 커밋에 배포 필터 대상 변경이 있었는지, Render의 배포 커밋 | 원인을 고친 뒤 **API에 배포할 변경이 남았는지 확인한다.** 수정 커밋이 배포 필터 밖만 바꾸면 자동 배포되지 않을 수 있다(미확인). 남았으면 대상 `main` 커밋의 CI 성공을 확인하고 Manual Deploy |
 | 빌드 실패 | Render의 빌드 로그. CI의 `image` 작업과 비교 | 코드 수정. 무료 빌드 시간을 쓰므로 같은 빌드를 반복하지 않는다 |
 | 상태 점검 실패로 배포 취소 | 런타임 로그, `PORT` 바인딩, 메모리 | 15분 안에 정상이 안 되면 취소되고 기존 인스턴스가 유지된다(문서 확인) |
 | **프로세스 장애**: `live`가 응답 없음 | 로그의 종료·메모리 초과 | Render가 재시작한다. 반복되면 이전 배포로 되돌린다 |
