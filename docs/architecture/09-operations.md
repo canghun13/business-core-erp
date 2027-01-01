@@ -584,7 +584,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 
 root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 아직 실행한 적이 없다.
 
-**실제 DB에서 첫 `status`를 확인하기 전에는 실제 마이그레이션을 적용하지 않는다**([U25](10-verification-plan.md#2-2-미해결-사항)). Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘기므로([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)), root 마이그레이션은 아래 실행기로만 한다.
+**실제 DB에서는 `status`만 실행해 확인했다**([기록](10-verification-plan.md#2027-01-01-실제-tidb의-migrate-status-확인u25)). `deploy`·`resolve`는 아래 승인과 순서를 따르며, 처음 확인은 [U6](10-verification-plan.md#2-2-미해결-사항)에서 한다. Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘기므로([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)), root 마이그레이션은 아래 실행기로만 한다.
 
 실행 방식과 관계없이 다음을 지킨다.
 
@@ -593,7 +593,7 @@ root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 �
 3. root 비밀번호를 파일, 명령행 인자, 명령 기록, 로그에 남기지 않는다.
 4. 실행 일시, 실행자, 적용한 마이그레이션을 남긴다.
 
-**실행 방식 ([ADR-0012](../adr/0012-migration-auth-relay.md)):** [migrate.mjs](../../scripts/migrate.mjs)가 schema engine에는 로컬 중계의 일회용 비밀번호만 주고, root 비밀번호는 메모리에만 둔다. 위 3번을 바꾸지 않는다. 대역 서버로만 확인했고([기록](10-verification-plan.md#2027-01-01-linux-확인-최종-검토와-차단-해제u25)) **실제 DB에서는 실행한 적이 없다.** 첫 실행은 읽기 전용 `status`이며 별도 승인을 받는다.
+**실행 방식 ([ADR-0012](../adr/0012-migration-auth-relay.md)):** [migrate.mjs](../../scripts/migrate.mjs)가 schema engine에는 로컬 중계의 일회용 비밀번호만 주고, root 비밀번호는 메모리에만 둔다. 위 3번을 바꾸지 않는다. 대역 서버와 실제 DB의 `status`로 확인했고([기록](10-verification-plan.md#2027-01-01-실제-tidb의-migrate-status-확인u25)). ADR의 상태 줄은 채택 당시의 기록이며 최신 검증 결과는 [10](10-verification-plan.md#2027-01-01-u25-해결-처리와-u6-보류-해제)을 따른다. 마이그레이션이 없는 동안 `status`는 정상 접속이어도 "not managed by Prisma Migrate"와 종료 코드 1로 끝난다. 인증 실패는 `P1000`이다.
 
 저장소 루트의 터미널(PowerShell, CMD, Linux)에서 실행한다. Git Bash의 mintty는 숨김 입력을 할 수 없어 거부될 수 있다.
 
