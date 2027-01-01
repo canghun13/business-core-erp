@@ -33,7 +33,9 @@
     "test:ci-scope": "node --test scripts/ci-scope.test.mjs",
     "test:backup": "node --test scripts/backup-db.test.mjs",
     "backup:db": "node scripts/backup-db.mjs",
-    "check": "npm run format:check && npm run check:docs && npm run test:ci-scope && npm run test:backup && npm run lint && npm run typecheck && npm run build && npm run check:api-types && npm test"
+    "test:migrate": "node --test --test-timeout=120000 scripts/migrate.test.mjs",
+    "db:migrate": "node scripts/migrate.mjs",
+    "check": "npm run format:check && npm run check:docs && npm run test:ci-scope && npm run test:backup && npm run test:migrate && npm run lint && npm run typecheck && npm run build && npm run check:api-types && npm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

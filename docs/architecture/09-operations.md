@@ -584,7 +584,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 
 root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 아직 실행한 적이 없다.
 
-**실행 방식은 정해지지 않았고, 정해질 때까지 실제 마이그레이션을 실행하지 않는다**([U25](10-verification-plan.md#2-2-미해결-사항)). Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘겨, root 비밀번호를 명령행 인자에 남기지 않는다는 조건을 충족할 수 없다([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)).
+**실제 DB에서 첫 `status`를 확인하기 전에는 실제 마이그레이션을 적용하지 않는다**([U25](10-verification-plan.md#2-2-미해결-사항)). Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘기므로([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)), root 마이그레이션은 아래 실행기로만 한다.
 
 실행 방식과 관계없이 다음을 지킨다.
 
@@ -593,12 +593,30 @@ root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 �
 3. root 비밀번호를 파일, 명령행 인자, 명령 기록, 로그에 남기지 않는다.
 4. 실행 일시, 실행자, 적용한 마이그레이션을 남긴다.
 
-**실행 방식 권장안 (미승인, 실행한 적 없음):** 개발 PC에서 `migrate deploy`를 쓰고, **끝난 직후 TiDB Cloud 콘솔에서 root 비밀번호를 재설정**해 명령 인자에 보였던 값을 무효로 만든다([근거와 남는 위험](10-verification-plan.md#2027-01-01-db-인증-방식-검토u1u25)). 채택하려면 위 3번을 "무효화되지 않은 root 비밀번호를 남기지 않는다"로 바꾸는 사용자 결정이 필요하다. 그전까지는 위 규칙과 보류를 유지한다.
+**실행 방식 ([ADR-0012](../adr/0012-migration-auth-relay.md)):** [migrate.mjs](../../scripts/migrate.mjs)가 schema engine에는 로컬 중계의 일회용 비밀번호만 주고, root 비밀번호는 메모리에만 둔다. 위 3번을 바꾸지 않는다. 대역 서버로만 확인했고([기록](10-verification-plan.md#2027-01-01-linux-확인-최종-검토와-차단-해제u25)) **실제 DB에서는 실행한 적이 없다.** 첫 실행은 읽기 전용 `status`이며 별도 승인을 받는다.
 
-1. 위 1~2번을 마치고, 콘솔에 로그인할 수 있는지 먼저 확인한다.
-2. 비밀번호를 숨겨 입력받아 자식 프로세스의 환경 변수로만 넘기는 실행 스크립트(승인 후 작성)로 `migrate status`, `migrate deploy`를 실행한다.
-3. **성공·실패·중단과 관계없이** 곧바로 콘솔에서 root 비밀번호를 재설정한다. 재설정하기 전에는 작업이 끝난 것이 아니다.
-4. 재설정 시각을 기록에 남긴다. 새 값은 어디에도 저장하지 않는다.
+저장소 루트의 터미널(PowerShell, CMD, Linux)에서 실행한다. Git Bash의 mintty는 숨김 입력을 할 수 없어 거부될 수 있다.
+
+```text
+sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- status"
+sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- deploy"
+sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- resolve --rolled-back <마이그레이션 이름>"
+sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- execute --file <SQL 파일>"
+```
+
+- `dev.env`에서는 주소, DB 이름, 계정 접두어만 쓴다. root 비밀번호는 실행할 때 입력하며 어디에도 저장하지 않는다.
+- `status`, `deploy`, `resolve`에는 `--schema <파일>`을 붙일 수 있다.
+- **종료 코드만 보지 않는다.** `deploy` 뒤에는 `status`를 다시 실행해 적용 상태를 확인한다.
+- 실패하면 다시 실행하기 전에 `status`와 테이블 목록을 확인한다. TiDB DDL은 묶어서 롤백되지 않는다. SQL로 남은 변경을 정리한 뒤 `resolve --rolled-back`하거나, 나머지를 적용한 뒤 `resolve --applied`한다([Prisma 문서](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing)).
+- "Prisma가 아닌 프로세스의 접속" 또는 "허용한 연결 수를 넘는 접속" 메시지가 나오면 명령이 성공했더라도 중단한다. 다른 프로세스가 접속을 시도했을 수 있다. 첫 메시지만 반복되고 다른 징후가 없으면 프로세스 확인 자체가 실패한 것일 수 있다(Windows는 `Get-NetTCPConnection`, Linux는 `/proc`). 원인을 확인하기 전에는 root 비밀번호를 재설정하고 DB의 변경을 확인한다.
+- 실행 중 Ctrl+C로 중단하면 engine과 중계가 끝나고, 적용 중이던 마이그레이션은 실패 상태로 남는다. Windows에서는 "일괄 작업을 끝내시겠습니까 (Y/N)?"가 남을 수 있다. Y로 답하고, 입력이 이상하면 터미널 창을 닫는다.
+
+**실행 순서**
+
+1. 위 1~2번(승인, 복구 방법, [백업](#논리-백업), SQL 검토)을 마친다. 백업은 `--kind pre-change --label <이름>`이다.
+2. `status`로 대상과 미적용 목록을 확인한다.
+3. `deploy` 후 `status`를 확인한다.
+4. 위 4번을 기록한다.
 
 ### 비밀번호 재발급
 
