@@ -1066,6 +1066,31 @@ Windows 11, Node 24.21.0. **DB에 접속하지 않았고 실제 인증정보를 
 
 **판단:** 어느 쪽도 실행해 검증하지 않았다. **U1과 U25는 미해결**이며 실제 마이그레이션 보류를 유지한다.
 
+### 2027-01-01, mysqldump 배포본 확인(U1)
+
+Windows 11, Node 24.21.0. **도구를 설치하거나 실행하지 않았고** DB에 접속하지 않았으며 인증정보를 쓰지 않았다. 가입·로그인 없이 MySQL CDN에서 읽었다. 받은 파일은 저장소 밖 임시 폴더에서만 열고 지웠다.
+
+| 확인 | 결과 | 방법 |
+| --- | --- | --- |
+| 다운로드 조건 | `dev.mysql.com/get/...`가 CDN으로 302, 계정 없이 200. 범위 요청 지원. 커뮤니티판(GPL) | HTTP 요청, [라이선스](https://downloads.mysql.com/docs/licenses/mysqld-8.4-gpl-en.pdf) |
+| Windows ZIP(281,355,352바이트)에 `mysqldump.exe` | 있음(7.1MB). MySQL의 DLL은 `libssl-3-x64.dll`, `libcrypto-3-x64.dll`만 필요 | 목록과 세 파일만 범위 요청으로 받아(약 4.8MB) PE import를 읽음 |
+| Windows의 VC++ 런타임 | ZIP 밖의 `MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`이 필요. **이 PC에는 있음** | PE import, `System32` 목록. 회사 PC는 확인하지 않음 |
+| Linux minimal tarball(79,749,324바이트)에 `mysqldump` | 있음(7.9MB), `lib/private`에 OpenSSL 3. MD5가 다운로드 페이지와 일치. GLIBC 2.28 요구 | 전체를 받아 목록·문자열 확인 |
+| Node 내장 CA | 121개 중 `ISRG Root X1`, `X2` 포함 | `tls.rootCertificates` |
+| TiDB의 CA | Let's Encrypt. 시스템 루트를 쓰지 않는 클라이언트는 CA 경로를 지정해야 하며 Windows는 ISRG Root X1 파일을 받으라고 안내 | [문서](https://docs.pingcap.com/tidbcloud/secure-connections-to-serverless-clusters/) |
+
+- Windows ZIP은 일부만 읽어 **파일 전체의 MD5(`d05e97a33b1bb0f49d88f09447bc3f9c`, 페이지 값)는 대조하지 않았다.** 실제로 받을 때 대조한다.
+- 클라이언트만 담은 공식 압축본은 읽은 문서에 없어 서버 배포본에서 꺼낸다. Linux 배포판 패키지는 설치가 필요해 고르지 않았다.
+- CMD·PowerShell은 같은 실행 파일을 Node 스크립트가 부르므로 셸 문법에 의존하지 않을 것으로 **본다**(실행 안 함).
+- SOPS+age 연계: `sops exec-env` → Node 스크립트 → `mysqldump` → `age`. [권장안](09-operations.md#논리-백업-권장안-미확정)과 같고 `MYSQL_PWD`는 **미승인 후보**다.
+- MySQL 이전: 같은 8.4 LTS로 적재하는 것을 전제로 한다. 앞선 판단과 같으며 **미검증**이다.
+
+**남은 미검증:** 꺼낸 파일만으로의 실행, TiDB 접속과 인증 방식(`mysql_native_password`), Node CA PEM을 `mysqldump`가 받아들이는지, Linux 실행, 덤프와 복원.
+
+**사용자 결정 필요:** ① 압축 배포본에서 파일을 꺼내 쓰는 것을 허용할지(설치 프로그램은 아니지만 실행 파일을 새로 들인다) ② 집·회사 PC의 VC++ 런타임이 없을 때의 설치 ③ 앞선 검토의 `MYSQL_PWD`와 보관 정책.
+
+**판단:** 도구를 구할 방법만 확인했다. **U1은 미해결**이다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
