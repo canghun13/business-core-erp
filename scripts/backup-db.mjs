@@ -28,6 +28,22 @@ const KEEP_WEEKLY = 4;
 const KEEP_DAYS_AFTER_VERIFIED = 30;
 const BACKUP_NAME = /^erp-(\d{8}T\d{6}Z)-(weekly|pre-change-[A-Za-z0-9_-]{1,80})\.sql\.age$/;
 const COMPLETED = '-- Dump completed';
+// MySQL 호환 서버에 공통인 덤프 옵션.
+const COMMON_DUMP_ARGS = [
+  '--ssl-mode=VERIFY_IDENTITY',
+  '--no-tablespaces',
+  '--skip-lock-tables',
+  '--skip-triggers',
+  '--set-gtid-purged=OFF',
+  '--column-statistics=0',
+  '--skip-extended-insert', // 한 줄에 한 행. --inspect가 행 수를 센다.
+];
+// TiDB 전용: 접속 직후 세션의 읽기 시점을 고정한다. TiDB에서는 --single-transaction이 성립하지 않는다.
+// 설정이 거부되면 접속이 실패하므로 스냅샷 없이 덤프하지 않는다. MySQL 서버에서도 실패한다.
+// 서버를 옮기면 이 목록만 바꾼다(09 8절).
+const TIDB_SNAPSHOT_ARGS = [
+  '--init-command=SET SESSION tidb_snapshot = NOW(6) - INTERVAL 1 SECOND',
+];
 const LOCK_NAME = 'erp-backup.lock';
 const CA_PREFIX = 'erp-backup-ca-';
 const PARTIAL = /^erp-.*\.(age|sha256)\.partial$/;
@@ -194,8 +210,8 @@ export async function runBackup({
   if (kind === 'pre-change' && !/^[A-Za-z0-9_-]{1,80}$/.test(label ?? '')) {
     fail('pre-change에는 --label(영문, 숫자, _, - 80자까지)이 필요합니다.');
   }
-  // TiDB에서는 UNLOCK TABLES가 트랜잭션을 끝내 mysqldump의 --single-transaction이 실패한다.
-  // 스냅샷이 없으므로 일관성은 쓰기를 멈춰야만 얻는다. 실행자가 확인했다고 밝혀야 한다.
+  // 스냅샷 읽기가 덤프 중의 쓰기를 실제로 배제하는지는 아직 확인하지 않았다(U1).
+  // 확인할 때까지 실행자가 쓰기를 멈췄다고 밝혀야 한다.
   if (writesStopped !== true) {
     fail('DB 쓰기를 멈춘 것을 확인하고 --writes-stopped를 지정합니다.');
   }
@@ -245,14 +261,9 @@ export async function runBackup({
         `--host=${db.host}`,
         `--port=${db.port}`,
         `--user=${db.user}`,
-        '--ssl-mode=VERIFY_IDENTITY',
         `--ssl-ca=${caFile}`,
-        '--no-tablespaces',
-        '--skip-lock-tables',
-        '--skip-triggers',
-        '--set-gtid-purged=OFF',
-        '--column-statistics=0',
-        '--skip-extended-insert', // 한 줄에 한 행. --inspect가 행 수를 센다.
+        ...COMMON_DUMP_ARGS,
+        ...TIDB_SNAPSHOT_ARGS,
         db.database,
       ],
       {

@@ -402,18 +402,18 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 | 구분 | 역할 | 한계 |
 | --- | --- | --- |
 | TiDB 자동 백업 | 최근 하루 안의 장애를 새 인스턴스로 복원 | 보관 1일, 인스턴스를 삭제하면 되살릴 방법이 안내되지 않음, 다른 서버로 옮길 수 없음 |
-| 논리 백업 | 마이그레이션·실수에 대비한 장기 사본, MySQL 이전의 입력 | 사람이 실행, 쓰기를 멈춰야 함, 복원 미검증 |
+| 논리 백업 | 마이그레이션·실수에 대비한 장기 사본, MySQL 이전의 입력 | 사람이 실행, 지금은 쓰기를 멈춰야 함, 복원 미검증 |
 
 도구는 MySQL 8.4의 `mysqldump`([받는 법](#mysqldump-받는-법))와 age, 실행은 [backup-db.mjs](../../scripts/backup-db.mjs)다. 계정은 `erp_dev`만 쓴다. 권한이 모자라면 root로 바꾸지 않고 중단해 다시 정한다.
 
 #### 쓰기를 멈춘 상태에서 실행한다
 
-**덤프에는 일관된 스냅샷이 없다.** TiDB에서는 `mysqldump`가 보내는 `UNLOCK TABLES`가 트랜잭션을 끝내 `--single-transaction`이 실패한다([기록](10-verification-plan.md#2027-01-01-실제-tidb-백업-검증u1)). 덤프 중에 쓰면 테이블 사이의 내용이 어긋날 수 있다.
+덤프는 접속 직후 고정한 시점(`tidb_snapshot`)을 읽는다. TiDB에서는 `mysqldump`의 `--single-transaction`이 `UNLOCK TABLES` 때문에 실패해 이 방식을 쓴다([기록](10-verification-plan.md#2027-01-01-tidb-스냅샷-백업-실제-확인u1)). **덤프 중의 쓰기가 실제로 결과에서 빠지는지는 아직 확인하지 않았다.** 확인하기 전까지 다음을 지킨다.
 
 - 백업 전에 DB에 쓰는 것을 모두 멈춘다: 집·회사의 개발 실행과 테스트, Render 서비스(중지는 외부 설정 변경이므로 사전 확인), 마이그레이션. DDL도 실행하지 않는다.
 - 멈춘 것을 확인한 사람이 `--writes-stopped`를 지정한다. 없으면 실행하지 않는다. 스크립트는 실제로 멈췄는지 검사하지 않는다.
 - 2027-01-01 현재는 업무 테이블과 쓰기 기능이 없다.
-- 쓰기 중지는 **임시 방안**이다. 업무를 멈추지 않는 후보(`tidb_snapshot`)는 [10](10-verification-plan.md#2027-01-01-백업-일관성-확보-방안-검토u1)에 있고 TiDB에서 확인하기 전에는 적용하지 않는다.
+- 쓰기 중지는 **임시 방안**이다. 첫 마이그레이션 뒤에 테스트 전용 테넌트로 덤프 중의 쓰기를 확인하고, 통과하면 이 조건을 없앤다.
 
 #### 실행
 
@@ -441,7 +441,9 @@ sops exec-env ../erp-secrets/dev.env "npm run backup:db -- --kind weekly --write
 
 1. `DATABASE_URL`을 읽는다. `erp_dev`가 아니면 접속하지 않는다.
 2. 비밀번호는 **`mysqldump` 자식의 `MYSQL_PWD`**로만 넘긴다. `DATABASE_URL`은 자식에게 넘기지 않고 `age`에는 둘 다 넘기지 않는다. 호스트와 계정 이름은 명령 인자에 보인다.
-3. `mysqldump` 옵션: `--no-defaults --no-login-paths --ssl-mode=VERIFY_IDENTITY --ssl-ca=<CA 파일> --no-tablespaces --skip-lock-tables --skip-triggers --set-gtid-purged=OFF --column-statistics=0 --skip-extended-insert`. `--force`는 쓰지 않는다.
+3. `mysqldump` 옵션은 둘로 나눠 둔다. `--force`는 쓰지 않는다.
+   - 공통(MySQL 호환): `--no-defaults --no-login-paths --ssl-mode=VERIFY_IDENTITY --ssl-ca=<CA 파일> --no-tablespaces --skip-lock-tables --skip-triggers --set-gtid-purged=OFF --column-statistics=0 --skip-extended-insert`
+   - TiDB 전용: `--init-command=SET SESSION tidb_snapshot = NOW(6) - INTERVAL 1 SECOND`. 거부되면 접속이 실패해 백업을 만들지 않는다. 시점이 GC 보존(기본 10분)보다 오래되면 실패하고, 백업 시작 직전 1초의 쓰기는 들어가지 않는다. **MySQL로 옮기면** 이 옵션을 `--single-transaction`으로 바꾸고 다시 검증한다.
 4. 출력은 파일로 쓰지 않고 `age`의 표준 입력으로 바로 잇는다.
 5. 두 프로세스의 종료 코드 0, 파이프 오류 없음, 마지막 줄 `-- Dump completed`일 때만 `.partial`을 최종 이름으로 바꾸고, 체크섬 파일을 함께 만든다. 같은 이름은 덮어쓰지 않는다.
 6. 오류와 경고 출력에서 접속 문자열, 비밀번호, 호스트, 계정 접두어, IP를 가린다.
