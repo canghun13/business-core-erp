@@ -18,7 +18,7 @@ import {
   runBackup as run,
 } from './backup-db.mjs';
 
-const runBackup = (options) => run({ kind: 'weekly', writesStopped: true, ...options });
+const runBackup = (options) => run({ kind: 'weekly', ...options });
 const SCRIPT = fileURLToPath(new URL('./backup-db.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PASSWORD = `p@ss:${randomBytes(6).toString('hex')}`;
@@ -146,7 +146,6 @@ describe('입력 검사', () => {
     await bad({}, /--label/, { kind: 'pre-change' });
     await bad({}, /pre-change에만/, { label: 'x' });
     await bad({}, /--kind/, { kind: 'daily' });
-    await bad({}, /--writes-stopped/, { writesStopped: false });
     fs.mkdirSync(path.join(work, 'repo', '.git'), { recursive: true });
     fs.mkdirSync(path.join(work, 'repo', 'sub'), { recursive: true });
     await bad({ ERP_BACKUP_DIR: path.join(work, 'repo', 'sub') }, /Git 작업 폴더 밖/);
@@ -272,7 +271,7 @@ describe('실행', () => {
       ['ok', 0],
       ['leak', 1],
     ]) {
-      const result = spawnSync(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
+      const result = spawnSync(process.execPath, [SCRIPT, '--kind', 'weekly'], {
         env: environment(database),
         encoding: 'utf8',
         cwd: work,
@@ -286,7 +285,7 @@ describe('실행', () => {
   // Windows에서는 다른 프로세스가 신호를 보낼 수 없어(강제 종료가 된다) 건너뛴다.
   for (const name of ['SIGINT', 'SIGTERM']) {
     test(`CLI: ${name}를 받으면 정리한다`, { skip: process.platform === 'win32' }, async () => {
-      const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
+      const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly'], {
         env: environment('hang'),
       });
       await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -299,7 +298,7 @@ describe('실행', () => {
 
   test('CLI: 강제 종료로 남은 파일은 다음 실행이 지운다', async () => {
     const before = caDirs();
-    const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
+    const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly'], {
       env: environment('hang'),
       stdio: 'ignore',
     });
@@ -435,10 +434,7 @@ describe('실제 age', { skip: !HAS_AGE && 'age 없음' }, () => {
 
     const env = { ...realAge(), SOPS_AGE_KEY_FILE: keys[0].file };
     delete env.DATABASE_URL;
-    const result = sops(
-      ['exec-env', encrypted, 'node scripts/backup-db.mjs --kind weekly --writes-stopped'],
-      env,
-    );
+    const result = sops(['exec-env', encrypted, 'node scripts/backup-db.mjs --kind weekly'], env);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!(result.stdout + result.stderr).includes(PASSWORD));
     assert.equal(files().filter((n) => n.endsWith('.sql.age')).length, 1);

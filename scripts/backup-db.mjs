@@ -1,7 +1,7 @@
 // DB 논리 백업: mysqldump → age. 평문은 파일로 쓰지 않는다. 절차는 docs/architecture/09-operations.md 8절.
 //   node scripts/backup-db.mjs --check            도구 탐색과 버전 확인. 접속 정보를 읽지 않는다.
-//   node scripts/backup-db.mjs --kind weekly --writes-stopped   주간 백업. DATABASE_URL은 sops exec-env로 주입한다.
-//   node scripts/backup-db.mjs --kind pre-change --label <이름> --writes-stopped   위험 변경 전 백업
+//   node scripts/backup-db.mjs --kind weekly   주간 백업. DATABASE_URL은 sops exec-env로 주입한다.
+//   node scripts/backup-db.mjs --kind pre-change --label <이름>   위험 변경 전 백업
 //   node scripts/backup-db.mjs --inspect <파일>   복호화해 체크섬·완료 표시·테이블별 행 수 확인
 //   node scripts/backup-db.mjs --retention        보존 대상과 정리 후보 조회. 지우지 않는다.
 //
@@ -136,7 +136,7 @@ function resolveBackupDir(value, root = REPO_ROOT) {
 }
 
 // 자식에게는 필요한 변수만 넘긴다. DATABASE_URL, SOPS_*, MYSQL_* 등은 상속되지 않는다.
-const childEnv = (extra) => ({
+export const childEnv = (extra) => ({
   ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
   ...extra,
 });
@@ -149,6 +149,19 @@ function isAlive(pid) {
     return error.code === 'EPERM';
   }
 }
+
+/** 백업에 쓰는 mysqldump 인자. snapshot=false는 동시 쓰기 검증의 대조군에만 쓴다(u1-trial.mjs). */
+export const dumpArgs = (db, caFile, { snapshot = true } = {}) => [
+  '--no-defaults', // 맨 앞이어야 한다.
+  '--no-login-paths',
+  `--host=${db.host}`,
+  `--port=${db.port}`,
+  `--user=${db.user}`,
+  `--ssl-ca=${caFile}`,
+  ...COMMON_DUMP_ARGS,
+  ...(snapshot ? TIDB_SNAPSHOT_ARGS : []),
+  db.database,
+];
 
 /** 한 폴더에서 동시에 하나만 실행한다. 잠금을 얻은 뒤에야 남은 .partial을 지운다. */
 function acquireLock(dir) {
@@ -174,7 +187,7 @@ function acquireLock(dir) {
   );
 }
 
-const finished = (child) =>
+export const finished = (child) =>
   new Promise((resolve) => {
     child.once('error', (error) => resolve({ code: null, reason: error.code ?? 'spawn error' }));
     child.once('close', (code, signal) => resolve({ code, reason: signal ?? `종료 코드 ${code}` }));
@@ -200,7 +213,6 @@ export async function runBackup({
   root = REPO_ROOT,
   kind,
   label,
-  writesStopped,
   now,
   signal,
 } = {}) {
@@ -209,11 +221,6 @@ export async function runBackup({
   if (kind === 'weekly' && label !== undefined) fail('--label은 pre-change에만 씁니다.');
   if (kind === 'pre-change' && !/^[A-Za-z0-9_-]{1,80}$/.test(label ?? '')) {
     fail('pre-change에는 --label(영문, 숫자, _, - 80자까지)이 필요합니다.');
-  }
-  // 스냅샷 읽기가 덤프 중의 쓰기를 실제로 배제하는지는 아직 확인하지 않았다(U1).
-  // 확인할 때까지 실행자가 쓰기를 멈췄다고 밝혀야 한다.
-  if (writesStopped !== true) {
-    fail('DB 쓰기를 멈춘 것을 확인하고 --writes-stopped를 지정합니다.');
   }
   const recipients = parseRecipients(env.ERP_BACKUP_RECIPIENTS);
   const dir = resolveBackupDir(env.ERP_BACKUP_DIR, root);
@@ -254,18 +261,7 @@ export async function runBackup({
     children.push(age);
     const dump = spawn(
       tools.mysqldump.command,
-      [
-        ...tools.mysqldump.args,
-        '--no-defaults', // 맨 앞이어야 한다.
-        '--no-login-paths',
-        `--host=${db.host}`,
-        `--port=${db.port}`,
-        `--user=${db.user}`,
-        `--ssl-ca=${caFile}`,
-        ...COMMON_DUMP_ARGS,
-        ...TIDB_SNAPSHOT_ARGS,
-        db.database,
-      ],
+      [...tools.mysqldump.args, ...dumpArgs(db, caFile)],
       {
         env: childEnv({ MYSQL_PWD: db.password }),
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -390,8 +386,8 @@ function readChecksum(file) {
   return cipher && plain ? { cipher, plain } : undefined;
 }
 
-/** 복호화 결과는 메모리에서만 읽고 파일로 쓰지 않는다. */
-export async function inspectBackup(file, { env = process.env, root = REPO_ROOT } = {}) {
+/** 암호문의 SHA-256을 확인하고 복호화한다. 평문은 onChunk로만 넘기고 파일로 쓰지 않는다. */
+export async function decryptBackup(file, onChunk, { env = process.env, root = REPO_ROOT } = {}) {
   const target = path.resolve(root, file);
   if (!isFile(target)) fail('백업 파일이 없습니다.');
   const expected = readChecksum(target);
@@ -410,6 +406,17 @@ export async function inspectBackup(file, { env = process.env, root = REPO_ROOT 
   });
   const done = finished(age);
   const hash = createHash('sha256');
+  for await (const chunk of age.stdout ?? []) {
+    hash.update(chunk);
+    onChunk(chunk);
+  }
+  const result = await done;
+  if (result.code !== 0) fail(`복호화에 실패했습니다: age ${result.reason}`);
+  if (hash.digest('hex') !== expected.plain) fail('복호화 결과의 SHA-256이 다릅니다.');
+}
+
+/** 복호화 결과는 메모리에서만 읽는다. */
+export async function inspectBackup(file, options) {
   const tables = new Map();
   let rest = '';
   let last = '';
@@ -421,16 +428,16 @@ export async function inspectBackup(file, { env = process.env, root = REPO_ROOT 
     tables.set(name, (tables.get(name) ?? 0) + (statement === 'INSERT INTO' ? 1 : 0));
   };
   // latin1은 바이트를 그대로 옮긴다. 이름은 마지막에 UTF-8로 되돌린다.
-  for await (const chunk of age.stdout ?? []) {
-    hash.update(chunk);
-    const lines = (rest + chunk.toString('latin1')).split('\n');
-    rest = lines.pop();
-    lines.forEach(read);
-  }
+  await decryptBackup(
+    file,
+    (chunk) => {
+      const lines = (rest + chunk.toString('latin1')).split('\n');
+      rest = lines.pop();
+      lines.forEach(read);
+    },
+    options,
+  );
   read(rest);
-  const result = await done;
-  if (result.code !== 0) fail(`복호화에 실패했습니다: age ${result.reason}`);
-  if (hash.digest('hex') !== expected.plain) fail('복호화 결과의 SHA-256이 다릅니다.');
   if (!last.startsWith(COMPLETED)) fail(`완료 표시(${COMPLETED}) 없음`);
   return [...tables].map(([name, rows]) => ({
     name: Buffer.from(name, 'latin1').toString('utf8'),
@@ -500,7 +507,7 @@ async function check() {
 async function main(argv) {
   if (argv.length === 1 && argv[0] === '--check') return check();
   const usage =
-    '사용법: backup-db.mjs --check | --kind weekly --writes-stopped | --kind pre-change --label <이름> --writes-stopped | --inspect <파일> | --retention';
+    '사용법: backup-db.mjs --check | --kind weekly | --kind pre-change --label <이름> | --inspect <파일> | --retention';
   if (argv.length === 1 && argv[0] === '--retention') {
     for (const { name, status } of await retention()) console.log(`${status}  ${name}`);
     return;
@@ -514,11 +521,6 @@ async function main(argv) {
   }
   const options = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (argv[i] === '--writes-stopped' && !options.writesStopped) {
-      options.writesStopped = true;
-      i -= 1;
-      continue;
-    }
     const key = { '--kind': 'kind', '--label': 'label' }[argv[i]];
     if (!key || key in options || argv[i + 1] === undefined) fail(usage);
     options[key] = argv[i + 1];
