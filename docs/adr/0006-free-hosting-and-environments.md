@@ -2,6 +2,7 @@
 
 - 상태: 제안 (V4, V6, V9, V11 검증 전)
 - 일자: 2026-12-30
+- 일부 대체: 런타임·마이그레이션 계정 구분은 [ADR-0010](0010-single-business-db-account.md)
 
 ## 배경
 GitHub Pages, Render Free, TiDB Cloud Starter를 사용하며 추가 비용은 0원이다. DB 정책은 `ERP_PROJECT_REFERENCE.md` v1.1의 변경을 따른다.

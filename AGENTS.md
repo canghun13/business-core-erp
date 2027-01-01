@@ -30,8 +30,8 @@
 - 업무 테이블의 PK·FK·UNIQUE에 범위 컬럼을 포함한다.
 - 모든 엔드포인트에 권한을 선언한다(기본 거부). 교차 테넌트 404 테스트를 함께 작성한다.
 - 토큰을 web storage에 저장하지 않는다. 비밀값을 커밋·로그·`VITE_*`에 넣지 않는다.
-- 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. `erp-secrets`에는 `erp_dev`만 저장하고 `erp_migrate`는 별도로 관리한다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
-- DB는 용도별 계정(`erp_dev`, `erp_app`, `erp_migrate`)을 쓴다. `DROP`은 승인된 마이그레이션에 한해 임시로 부여하고 끝나면 회수한다. 계정·권한 변경은 사전 확인 후 수행한다.
+- 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. `erp-secrets`에는 업무 계정 `erp_dev`만 저장하고 root는 어디에도 저장하지 않는다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
+- DB 계정은 업무 계정 `erp_dev`(DML 전용, 집·회사·Render 공용)와 root뿐이다([ADR-0010](docs/adr/0010-single-business-db-account.md)). root는 관리자 작업과 수동 마이그레이션에만 쓴다. 계정·권한 변경은 사전 확인 후 수행한다.
 
 ### API 계약
 - web의 API 타입은 OpenAPI 문서에서 생성한다([02](docs/architecture/02-api-contract.md#6-openapi), [ADR-0008](docs/adr/0008-openapi-type-generation.md)). 계약을 바꾸면 `npm run api:types`로 다시 만들어 함께 커밋하고, 생성 파일은 직접 고치지 않는다.

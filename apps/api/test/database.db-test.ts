@@ -90,8 +90,8 @@ describe('TiDB 연결(읽기 전용)', () => {
     expect(row?.name).toBe(options.database);
   });
 
-  // 권한은 조회만 한다. 런타임 계정에 DDL·관리 권한이 있으면 분리 미충족을 경고한다.
-  it('런타임 계정의 권한을 조회한다', async () => {
+  // 권한은 조회만 한다. 업무 계정에 DDL·관리 권한이 있으면 경고한다.
+  it('업무 계정의 권한을 조회한다', async () => {
     const rows = await select(client, 'SHOW GRANTS');
     expect(rows.length).toBeGreaterThan(0);
     const privileges = rows.map((row) => String(Object.values(row)[0]).split(' ON ')[0]).join(',');
@@ -99,7 +99,7 @@ describe('TiDB 연결(읽기 전용)', () => {
       (name) => new RegExp(`(GRANT |,)${name}(,|$)`).test(privileges),
     );
     if (excessive.length > 0) {
-      console.warn(`계정 분리 미충족: 런타임 계정 권한에 ${excessive.join(', ')} 포함`);
+      console.warn(`DML 전용이어야 하는 업무 계정 권한에 ${excessive.join(', ')} 포함`);
     }
   });
 
