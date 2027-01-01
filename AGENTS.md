@@ -56,6 +56,7 @@
 ### DB
 - TiDB 인스턴스 1개, 논리 DB 1개를 집·회사·Render가 함께 쓴다. 개발·공개·테스트 DB를 나누지 않는다.
 - 로컬 MySQL과 DB 컨테이너를 사용하지 않는다.
+- 논리 백업은 DB 쓰기를 멈추고 `npm run backup:db`로 만든다. 옛 백업을 자동 삭제하지 않는다([ADR-0011](docs/adr/0011-logical-backup.md)).
 - 전체 DB 초기화와 승인 없는 데이터 삭제를 하지 않는다. `migrate reset`, `migrate dev`, `db push`를 사용하지 않는다.
 - 마이그레이션은 데이터 보존과 복구 방법을 갖추고 적용한다. 데이터를 잃거나 바꾸는 단계는 명시적 승인이 필요하다([09](docs/architecture/09-operations.md#데이터-보존과-복구)).
 - 테스트 데이터 정리는 테스트 전용 테넌트만 대상으로 한다([09](docs/architecture/09-operations.md#테스트-데이터-선택-정리)).

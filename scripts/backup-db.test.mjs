@@ -9,8 +9,16 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BackupError, findTools, parseDatabaseUrl, runBackup } from './backup-db.mjs';
+import {
+  BackupError,
+  findTools,
+  inspectBackup,
+  parseDatabaseUrl,
+  retention,
+  runBackup as run,
+} from './backup-db.mjs';
 
+const runBackup = (options) => run({ kind: 'weekly', writesStopped: true, ...options });
 const SCRIPT = fileURLToPath(new URL('./backup-db.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PASSWORD = `p@ss:${randomBytes(6).toString('hex')}`;
@@ -32,6 +40,8 @@ for (let i = 0; i < 20000; i++) {
   if (!process.stdout.write(line)) await new Promise((r) => process.stdout.once('drain', r));
 }
 if (mode === 'leak') {
+  const arg = (name) => args.find((a) => a.startsWith(name)).slice(name.length);
+  process.stderr.write('user ' + arg('--user=') + ' host ' + arg('--host=') + ' from 203.0.113.7\\n');
   process.stderr.write('Access denied for ' + process.env.MYSQL_PWD + ' / ' + encodeURIComponent(process.env.MYSQL_PWD) + '\\n');
   process.exitCode = 2;
 } else if (mode === 'exit2') {
@@ -40,6 +50,7 @@ if (mode === 'leak') {
   // 계속 써야 실행기가 강제 종료됐을 때 파이프 오류로 함께 끝난다(Linux).
   setInterval(() => process.stdout.write('-- .\\n'), 100);
 } else if (mode !== 'nomarker') {
+  process.stderr.write('Warning: host ' + args.find((a) => a.startsWith('--host=')).slice(7) + '\\n');
   process.stdout.write('${HAS_MARKER}\\n');
 }
 `;
@@ -47,9 +58,11 @@ if (mode === 'leak') {
 // 암호화하지 않고 옮겨 적기만 하는 age 대역. 라벨이 agefail이면 중간에 실패한다.
 const FAKE_AGE = `
 import fs from 'node:fs';
-const out = process.argv[process.argv.indexOf('-o') + 1];
+const out = process.argv[process.argv.indexOf('-o') + 1] ?? '';
 if (process.env.MYSQL_PWD !== undefined || process.env.DATABASE_URL !== undefined) process.exit(9);
-if (out.includes('agefail')) {
+if (process.argv.includes('-d')) {
+  process.stdout.write(fs.readFileSync(process.argv.at(-1)));
+} else if (out.includes('agefail')) {
   process.stdin.once('data', () => process.exit(3));
 } else {
   process.stdin.pipe(fs.createWriteStream(out));
@@ -59,7 +72,7 @@ if (out.includes('agefail')) {
 let work, dir, fakeDump, fakeAge;
 
 const dummyUrl = (database = 'ok') =>
-  `mysql://dummy.erp_dev:${encodeURIComponent(PASSWORD)}@db.invalid:4000/${database}?sslaccept=strict`;
+  `mysql://dummyprefix.erp_dev:${encodeURIComponent(PASSWORD)}@db.invalid:4000/${database}?sslaccept=strict`;
 
 const environment = (database, extra = {}) => ({
   ...process.env,
@@ -74,6 +87,7 @@ const environment = (database, extra = {}) => ({
 
 const files = () => fs.readdirSync(dir).sort();
 const caDirs = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('erp-backup-ca-'));
+const backupFiles = (file) => [path.basename(file), `${path.basename(file)}.sha256`];
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 async function rejects(promise, pattern) {
@@ -108,24 +122,19 @@ describe('입력 검사', () => {
     }
   });
 
-  test('root 계정과 이상한 DB 이름을 거부한다', () => {
+  test('erp_dev가 아닌 계정과 이상한 DB 이름을 거부한다', () => {
     for (const value of [
       'mysql://root:x@h.invalid/test',
       'mysql://abc.root:x@h.invalid/test',
-      'mysql://u:x@h.invalid/--all-databases',
-      'mysql://u:x@h.invalid/',
-      'postgres://u:x@h.invalid/test',
+      'mysql://abc.erp_app:x@h.invalid/test',
+      'mysql://erp_dev.admin:x@h.invalid/test',
+      'mysql://a.erp_dev:x@h.invalid/--all-databases',
+      'mysql://a.erp_dev:x@h.invalid/',
+      'postgres://a.erp_dev:x@h.invalid/test',
     ]) {
       assert.throws(() => parseDatabaseUrl(value), BackupError, value);
     }
-  });
-
-  test('.invalid가 아닌 호스트는 실행하지 않는다', async () => {
-    for (const host of ['gateway.tidbcloud.com', 'localhost', '127.0.0.1', 'db.invalid.example']) {
-      const env = environment('ok', { DATABASE_URL: `mysql://u:secret@${host}/test` });
-      await rejects(runBackup({ env }), /승인 전/);
-    }
-    assert.deepEqual(files(), []);
+    assert.equal(parseDatabaseUrl('mysql://erp_dev:x@h.invalid/test').user, 'erp_dev');
   });
 
   test('수신자, 라벨, 보관 폴더를 검사한다', async () => {
@@ -133,11 +142,18 @@ describe('입력 검사', () => {
       rejects(runBackup({ env: environment('ok', extra), ...options }), pattern);
     await bad({ ERP_BACKUP_RECIPIENTS: RECIPIENTS.split(',')[0] }, /둘 이상/);
     await bad({ ERP_BACKUP_RECIPIENTS: `AGE-SECRET-KEY-1AAAA,${RECIPIENTS}` }, /age 공개키/);
-    await bad({}, /--label/, { label: '../x' });
+    await bad({}, /--label/, { kind: 'pre-change', label: '../x' });
+    await bad({}, /--label/, { kind: 'pre-change' });
+    await bad({}, /pre-change에만/, { label: 'x' });
+    await bad({}, /--kind/, { kind: 'daily' });
+    await bad({}, /--writes-stopped/, { writesStopped: false });
+    fs.mkdirSync(path.join(work, 'repo', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(work, 'repo', 'sub'), { recursive: true });
+    await bad({ ERP_BACKUP_DIR: path.join(work, 'repo', 'sub') }, /Git 작업 폴더 밖/);
     await bad({ ERP_BACKUP_DIR: '' }, /ERP_BACKUP_DIR가 없/);
     await bad({ ERP_BACKUP_DIR: path.join(dir, 'none') }, /폴더가 없/);
-    await bad({ ERP_BACKUP_DIR: ROOT }, /저장소 밖/);
-    await bad({ ERP_BACKUP_DIR: 'scripts' }, /저장소 밖/);
+    await bad({ ERP_BACKUP_DIR: ROOT }, /Git 작업 폴더 밖/);
+    await bad({ ERP_BACKUP_DIR: 'scripts' }, /Git 작업 폴더 밖/);
     await bad({ ERP_MYSQLDUMP: path.join(dir, 'none') }, /mysqldump 실행 파일/);
     assert.deepEqual(files(), []);
   });
@@ -145,7 +161,7 @@ describe('입력 검사', () => {
   test('긴 양자내성 공개키를 받는다', async () => {
     const long = ['q', 'p'].map((c) => `age1pq1${c.repeat(1952)}`).join(',');
     await runBackup({ env: environment('ok', { ERP_BACKUP_RECIPIENTS: long }) });
-    assert.equal(files().length, 1);
+    assert.equal(files().length, 2);
   });
 
   test('상대 경로는 저장소 루트 기준이다', () => {
@@ -159,13 +175,23 @@ describe('입력 검사', () => {
 describe('실행', () => {
   test('성공: 최종 파일만 남고 해시가 맞는다', async () => {
     const before = caDirs();
-    const result = await runBackup({ env: environment('ok'), label: 'add_item' });
-    assert.deepEqual(files(), [path.basename(result.file)]);
-    assert.match(path.basename(result.file), /^erp-\d{8}T\d{6}Z-add_item\.sql\.age$/);
+    const result = await runBackup({
+      env: environment('ok'),
+      kind: 'pre-change',
+      label: 'add_item',
+    });
+    const name = path.basename(result.file);
+    assert.deepEqual(files(), [name, `${name}.sha256`]);
+    assert.match(path.basename(result.file), /^erp-\d{8}T\d{6}Z-pre-change-add_item\.sql\.age$/);
     const content = fs.readFileSync(result.file);
+    assert.equal(result.warnings, 'Warning: host ***');
     assert.equal(content.length, result.bytes);
     assert.equal(sha256(content), result.plainSha256);
     assert.equal(sha256(content), result.sha256);
+    assert.equal(
+      fs.readFileSync(`${result.file}.sha256`, 'utf8'),
+      `${result.sha256}  ${name}\n# plain-sha256 ${result.plainSha256}\n`,
+    );
     assert.deepEqual(caDirs(), before);
 
     const text = content.toString('utf8');
@@ -173,6 +199,7 @@ describe('실행', () => {
     const envNames = JSON.parse(text.match(/^-- ENV (.*)$/m)[1]).map((n) => n.toUpperCase());
     assert.deepEqual(args.slice(0, 2), ['--no-defaults', '--no-login-paths']);
     assert.ok(args.includes('--ssl-mode=VERIFY_IDENTITY'));
+    assert.ok(!args.includes('--single-transaction'));
     assert.ok(!args.some((arg) => arg.includes(PASSWORD) || arg.startsWith('--password')));
     assert.ok(envNames.includes('MYSQL_PWD'));
     for (const name of ['DATABASE_URL', 'MUST_NOT_LEAK', 'ERP_BACKUP_DIR']) {
@@ -185,11 +212,16 @@ describe('실행', () => {
     ['exit2', undefined, /mysqldump: 종료 코드 2/],
     ['nomarker', undefined, /완료 표시/],
     ['ok', 'agefail', /age: 종료 코드 3/],
-    ['leak', undefined, /Access denied for \*\*\* \/ \*\*\*/],
+    [
+      'leak',
+      undefined,
+      /user \*\*\*\.erp_dev host \*\*\* from \*\*\*\nAccess denied for \*\*\* \/ \*\*\*/,
+    ],
   ]) {
     test(`실패(${label ?? database}): 파일을 남기지 않는다`, async () => {
       const before = caDirs();
-      await rejects(runBackup({ env: environment(database), label }), pattern);
+      const kind = label ? 'pre-change' : 'weekly';
+      await rejects(runBackup({ env: environment(database), kind, label }), pattern);
       assert.deepEqual(files(), []);
       assert.deepEqual(caDirs(), before);
     });
@@ -209,7 +241,7 @@ describe('실행', () => {
     const original = fs.readFileSync(file);
     await rejects(runBackup({ env: environment('ok'), now }), /같은 이름/);
     assert.deepEqual(fs.readFileSync(file), original);
-    assert.deepEqual(files(), [path.basename(file)]);
+    assert.deepEqual(files(), backupFiles(file));
   });
 
   test('실행 중인 잠금은 거부하고 .partial을 건드리지 않는다', async () => {
@@ -225,7 +257,7 @@ describe('실행', () => {
     fs.writeFileSync(path.join(dir, 'erp-x.sql.aaaa.age.partial'), 'x');
     fs.writeFileSync(path.join(dir, 'keep.partial'), 'x');
     const { file } = await runBackup({ env: environment('ok') });
-    assert.deepEqual(files(), [path.basename(file), 'keep.partial'].sort());
+    assert.deepEqual(files(), [...backupFiles(file), 'keep.partial'].sort());
   });
 
   test('CLI: 성공과 실패의 종료 코드, 출력에 접속값 없음', () => {
@@ -233,7 +265,7 @@ describe('실행', () => {
       ['ok', 0],
       ['leak', 1],
     ]) {
-      const result = spawnSync(process.execPath, [SCRIPT], {
+      const result = spawnSync(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
         env: environment(database),
         encoding: 'utf8',
         cwd: work,
@@ -247,7 +279,9 @@ describe('실행', () => {
   // Windows에서는 다른 프로세스가 신호를 보낼 수 없어(강제 종료가 된다) 건너뛴다.
   for (const name of ['SIGINT', 'SIGTERM']) {
     test(`CLI: ${name}를 받으면 정리한다`, { skip: process.platform === 'win32' }, async () => {
-      const child = spawn(process.execPath, [SCRIPT], { env: environment('hang') });
+      const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
+        env: environment('hang'),
+      });
       await new Promise((resolve) => setTimeout(resolve, 2000));
       child.kill(name);
       const code = await new Promise((resolve) => child.once('close', resolve));
@@ -258,15 +292,82 @@ describe('실행', () => {
 
   test('CLI: 강제 종료로 남은 파일은 다음 실행이 지운다', async () => {
     const before = caDirs();
-    const child = spawn(process.execPath, [SCRIPT], { env: environment('hang'), stdio: 'ignore' });
+    const child = spawn(process.execPath, [SCRIPT, '--kind', 'weekly', '--writes-stopped'], {
+      env: environment('hang'),
+      stdio: 'ignore',
+    });
     await new Promise((resolve) => setTimeout(resolve, 2000));
     child.kill('SIGKILL');
     await new Promise((resolve) => child.once('close', resolve));
     await new Promise((resolve) => setTimeout(resolve, 1000));
     assert.ok(files().every((n) => n === 'erp-backup.lock' || n.endsWith('.age.partial')));
     const { file } = await runBackup({ env: environment('ok') });
-    assert.deepEqual(files(), [path.basename(file)]);
+    assert.deepEqual(files(), backupFiles(file));
     assert.deepEqual(caDirs(), before);
+  });
+});
+
+describe('확인과 보존', () => {
+  const inspectEnv = () => ({ ERP_AGE: fakeAge, ERP_AGE_IDENTITY: fakeAge });
+
+  test('inspect: 체크섬을 확인하고 테이블별 행 수를 센다', async () => {
+    const plain = [
+      'CREATE TABLE `빈_표` (',
+      'CREATE TABLE `t` (',
+      "INSERT INTO `t` VALUES (1,'a\\nINSERT INTO `x`');",
+      "INSERT INTO `t` VALUES (2,'가');",
+      HAS_MARKER,
+      '',
+    ].join('\n');
+    const file = path.join(dir, 'erp-20270101T000000Z-weekly.sql.age');
+    const write = (content, checksum = content) => {
+      fs.writeFileSync(file, content);
+      const hash = sha256(Buffer.from(checksum));
+      fs.writeFileSync(`${file}.sha256`, `${hash}  x\n# plain-sha256 ${hash}\n`);
+    };
+    write(plain);
+    assert.deepEqual(await inspectBackup(file, { env: inspectEnv() }), [
+      { name: '빈_표', rows: 0 },
+      { name: 't', rows: 2 },
+    ]);
+    write('-- empty\n' + HAS_MARKER + '\n');
+    assert.deepEqual(await inspectBackup(file, { env: inspectEnv() }), []);
+    write(plain, 'other');
+    await rejects(inspectBackup(file, { env: inspectEnv() }), /SHA-256/);
+    write('-- cut\n');
+    await rejects(inspectBackup(file, { env: inspectEnv() }), /완료 표시/);
+    fs.rmSync(`${file}.sha256`);
+    await rejects(inspectBackup(file, { env: inspectEnv() }), /체크섬 파일/);
+  });
+
+  test('retention: 분류만 하고 지우지 않는다', async () => {
+    const add = (name, { content = name, verified } = {}) => {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, content);
+      fs.writeFileSync(
+        `${file}.sha256`,
+        `${sha256(name)}  ${name}\n# plain-sha256 ${sha256('')}\n`,
+      );
+      if (verified) fs.writeFileSync(`${file}.verified`, `${verified}\n`);
+    };
+    for (let day = 1; day <= 5; day++) add(`erp-2027010${day}T000000Z-weekly.sql.age`);
+    add('erp-20270106T000000Z-weekly.sql.age', { content: 'damaged' });
+    add('erp-20270101T000000Z-pre-change-none.sql.age');
+    add('erp-20270101T000000Z-pre-change-old.sql.age', { verified: '2027-01-01' });
+    add('erp-20270101T000000Z-pre-change-new.sql.age', { verified: '2027-01-02' });
+    const before = files();
+    const report = await retention({
+      env: { ERP_BACKUP_DIR: dir },
+      now: new Date('2027-02-01T00:00:00Z'),
+    });
+    const status = Object.fromEntries(report.map((r) => [r.name.slice(4, -8), r.status]));
+    assert.match(status['20270106T000000Z-weekly'], /^확인 필요/);
+    assert.match(status['20270102T000000Z-weekly'], /^보관/);
+    assert.match(status['20270101T000000Z-weekly'], /^정리 후보/);
+    assert.match(status['20270101T000000Z-pre-change-none'], /^보관/);
+    assert.match(status['20270101T000000Z-pre-change-old'], /^정리 후보/);
+    assert.match(status['20270101T000000Z-pre-change-new'], /^보관/);
+    assert.deepEqual(files(), before);
   });
 });
 
@@ -302,6 +403,8 @@ describe('실제 age', { skip: !HAS_AGE && 'age 없음' }, () => {
       assert.equal(sha256(plain.stdout), result.plainSha256);
     }
     assert.notEqual(decrypt(keys[2], result.file).status, 0);
+    const env = { ...process.env, ERP_AGE: '', ERP_AGE_IDENTITY: keys[0].file };
+    assert.deepEqual(await inspectBackup(result.file, { env }), []);
 
     const damaged = path.join(work, 'damaged.age');
     const flipped = Buffer.from(cipher);
@@ -325,7 +428,10 @@ describe('실제 age', { skip: !HAS_AGE && 'age 없음' }, () => {
 
     const env = { ...realAge(), SOPS_AGE_KEY_FILE: keys[0].file };
     delete env.DATABASE_URL;
-    const result = sops(['exec-env', encrypted, 'node scripts/backup-db.mjs'], env);
+    const result = sops(
+      ['exec-env', encrypted, 'node scripts/backup-db.mjs --kind weekly --writes-stopped'],
+      env,
+    );
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!(result.stdout + result.stderr).includes(PASSWORD));
     assert.equal(files().filter((n) => n.endsWith('.sql.age')).length, 1);
