@@ -1,6 +1,6 @@
 # ADR-0011. DB 논리 백업 방식과 보관 정책
 
-- 상태: 승인(도구, 계정, 비밀번호 전달, 보관 정책). 결과 절의 "쓰기를 멈춘 상태에서 백업"은 임시 방안
+- 상태: 승인(도구, 계정, 비밀번호 전달, 보관 정책). 쓰기를 멈추는 조건은 스냅샷 효과를 확인할 때까지의 임시 방안
 - 일자: 2027-01-01
 
 ## 배경
@@ -11,6 +11,7 @@ TiDB Cloud Starter의 자동 백업은 보관 1일이고 다른 서버로 옮길
 
 - 도구는 MySQL 8.4의 `mysqldump`(압축 배포본에서 필요한 파일만)와 age다. 실행은 [backup-db.mjs](../../scripts/backup-db.mjs)가 맡고 새 의존성은 없다.
 - `sops exec-env`로 `dev.env`를 주입한다. 비밀번호는 `mysqldump` 자식 프로세스의 `MYSQL_PWD`로만 넘긴다.
+- TiDB에서는 접속 직후 `--init-command`로 `tidb_snapshot`을 설정해 읽기 시점을 고정하고 `--single-transaction`을 쓰지 않는다. 이 옵션은 스크립트에서 공통 옵션과 분리해 둔다.
 - 계정은 `erp_dev`만 쓴다([ADR-0010](0010-single-business-db-account.md)). TLS는 `VERIFY_IDENTITY`다.
 - 덤프는 두 PC의 공개키로 암호화해 Git 작업 폴더 밖에 두고, SHA-256 체크섬 파일과 함께 집·회사에 사본을 둔다.
 - 주간 백업은 최근 4개, 위험 변경 전 백업은 그 변경의 검증 후 30일까지 보관한다.
@@ -18,7 +19,9 @@ TiDB Cloud Starter의 자동 백업은 보관 1일이고 다른 서버로 옮길
 
 ## 결과
 
-- TiDB에서는 `mysqldump`가 트랜잭션 시작 직후 보내는 `UNLOCK TABLES`가 트랜잭션을 끝낸다. `--single-transaction`은 실패하며 **덤프에 일관된 스냅샷이 없다**([기록](../architecture/10-verification-plan.md#2027-01-01-실제-tidb-백업-검증u1)). 그래서 DB 쓰기를 멈춘 상태에서만 백업하고, 실행자가 `--writes-stopped`로 확인한다. 스크립트는 쓰기가 실제로 멈췄는지 검사하지 않는다.
+- TiDB에서는 `mysqldump`가 트랜잭션 시작 직후 보내는 `UNLOCK TABLES`가 트랜잭션을 끝내 `--single-transaction`이 실패한다([기록](../architecture/10-verification-plan.md#2027-01-01-실제-tidb-백업-검증u1)). 스냅샷 설정과 빈 DB의 덤프는 확인했지만([기록](../architecture/10-verification-plan.md#2027-01-01-tidb-스냅샷-백업-실제-확인u1)), **덤프 중의 쓰기가 실제로 빠지는지는 확인하지 않았다.** 확인할 때까지 DB 쓰기를 멈춘 상태에서만 백업하고 실행자가 `--writes-stopped`로 확인한다. 스크립트는 쓰기가 실제로 멈췄는지 검사하지 않는다.
+- 스냅샷 시점은 GC 안전 지점보다 새로워야 한다(보존 기본 10분). 덤프가 길어지면 실패할 수 있다.
+- MySQL로 옮기면 TiDB 전용 옵션을 `--single-transaction`으로 바꾸고 다시 검증한다. 바꾸지 않으면 설정이 실패해 백업이 만들어지지 않는다.
 - `MYSQL_PWD`는 같은 사용자의 다른 프로세스나 관리자가 프로세스 환경을 읽으면 보인다. MySQL은 이 방식을 안전하지 않다고 안내한다.
 - 사람이 실행하므로 주기를 놓칠 수 있다. 복원 가능성은 실제로 복원해 보기 전까지 확인되지 않는다.
 

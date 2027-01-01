@@ -200,6 +200,13 @@ describe('실행', () => {
     assert.deepEqual(args.slice(0, 2), ['--no-defaults', '--no-login-paths']);
     assert.ok(args.includes('--ssl-mode=VERIFY_IDENTITY'));
     assert.ok(!args.includes('--single-transaction'));
+    assert.ok(!args.some((arg) => /^--(lock-|single-)/.test(arg)));
+    assert.ok(args.includes('--skip-lock-tables'));
+    // 인자 하나로 전달돼야 하며(셸 없음), 접속할 때 한 번 읽기 시점을 고정한다.
+    assert.deepEqual(
+      args.filter((arg) => arg.startsWith('--init-command')),
+      ['--init-command=SET SESSION tidb_snapshot = NOW(6) - INTERVAL 1 SECOND'],
+    );
     assert.ok(!args.some((arg) => arg.includes(PASSWORD) || arg.startsWith('--password')));
     assert.ok(envNames.includes('MYSQL_PWD'));
     for (const name of ['DATABASE_URL', 'MUST_NOT_LEAK', 'ERP_BACKUP_DIR']) {
