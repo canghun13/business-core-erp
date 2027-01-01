@@ -100,6 +100,7 @@ font-src 'self'; connect-src 'self' <API origin>; object-src 'none'; base-uri 'n
 - `'self'`는 origin 단위라 같은 계정의 다른 Pages 사이트에 있는 스크립트도 허용한다([6절](#6-cors)의 origin 공유).
 - 스타일 인라인을 허용하므로 HTML이 주입되면 화면을 바꿀 수 있다. 외부 주소의 이미지·글꼴 요청은 막힌다. CSP는 페이지 이동(`location` 변경)을 이용한 유출은 막지 않는다.
 - 응답 헤더를 설정할 수 있는 서버로 옮기면 같은 정책을 헤더로 보내고 `frame-ancestors 'none'`을 더한다.
+- **검증 범위:** 로컬 Chromium 자동 검증과 공개 Pages 확인을 마쳤다([기록](10-verification-plan.md#2027-01-01-web-csp-공개-환경-확인u15)). Firefox·Safari·모바일과 아직 쓰지 않는 Ant Design 컴포넌트는 미검증이므로, 인증·업무 화면을 구현할 때 CSP 호환성을 다시 확인한다.
 
 API의 CSP는 [11절](#응답-헤더)의 응답 헤더다. JSON 응답은 `default-src 'none'; frame-ancestors 'none'`, HTML을 돌려주는 Swagger UI만 별도 정책이며 이번에 바꾸지 않았다.
 
