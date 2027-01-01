@@ -42,9 +42,11 @@ npm run dev
 | `npm run api:types` | 서버의 OpenAPI 문서로 web의 API 타입 생성 |
 | `npm run check:api-types` | 커밋된 타입이 서버 계약과 같은지 확인(API 빌드 후) |
 | `npm run test:ci-scope` | CI 검사 범위 판별 |
+| `npm run test:backup` | DB 백업 스크립트(더미 도구·값). DB 접속 없음 |
+| `npm run backup:db` | DB 논리 백업. 아직 더미 값만 받는다([09](docs/architecture/09-operations.md#실행-스크립트)) |
 | `npm run build:pages` | GitHub Pages용 web 빌드와 산출물 검사 |
 | `npm run test:pages` | 위 빌드를 Pages처럼 띄워 하위 경로·직접 접근 확인(API 주소 없이 실행) |
-| `npm run check` | 형식, 문서, 검사 범위 판별, lint, 타입, 빌드, API 타입, 테스트 |
+| `npm run check` | 형식, 문서, 검사 범위 판별, 백업 스크립트, lint, 타입, 빌드, API 타입, 테스트 |
 
 ### 의존성 설치와 lockfile
 
