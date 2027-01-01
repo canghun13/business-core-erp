@@ -1196,7 +1196,7 @@ Windows 11, Node 24.21.0, mysqldump 8.4.13, age 1.4.0, SOPS 3.13.3, TiDB v8.5.3-
 
 - `information_schema.statements_summary_history`의 문장 순서: `START TRANSACTION … WITH CONSISTENT SNAPSHOT` → `UNLOCK TABLES` → `SAVEPOINT sp` → `RELEASE SAVEPOINT sp`.
 - 같은 문장을 Node 드라이버로 재현했다. `UNLOCK TABLES` 뒤 `@@tidb_current_ts`가 0(트랜잭션 없음)이 되고 `RELEASE SAVEPOINT`가 1305였다. `UNLOCK TABLES`를 빼면 트랜잭션이 유지되고 성공했다.
-- 따라서 이 조합은 실패할 뿐 아니라 **일관된 스냅샷을 만들지 못한다.** `--help`에 `--init-command`가 없어 TiDB의 스냅샷 지정 변수를 넘길 방법을 찾지 못했다.
+- 따라서 이 조합은 실패할 뿐 아니라 **일관된 스냅샷을 만들지 못한다.** ~~`--help`에 `--init-command`가 없어 TiDB의 스냅샷 지정 변수를 넘길 방법을 찾지 못했다.~~ **틀린 기록이다.** `--help` 출력을 잘라 본 오류였고 옵션은 있다([일관성 확보 방안](#2027-01-01-백업-일관성-확보-방안-검토u1)).
 
 **대응:** `--single-transaction`을 빼고 `--writes-stopped` 확인을 필수로 했다. 행 수를 셀 수 있게 `--skip-extended-insert`를 더했다.
 
@@ -1220,11 +1220,73 @@ Windows 11, Node 24.21.0, mysqldump 8.4.13, age 1.4.0, SOPS 3.13.3, TiDB v8.5.3-
 
 **판단:** 빈 DB의 실제 백업 경로는 확인했다. 복원은 확인하지 않았고 **U1은 미해결**이다.
 
+### 2027-01-01, 백업 일관성 확보 방안 검토(U1)
+
+목표는 업무를 멈추지 않고 일관된 논리 백업을 만드는 것이다. 공식 문서·소스 확인과 더미 서버 시험만 했다. **실제 DB에 접속하지 않았고** 설치, 권한·데이터 변경, 백업 스크립트 변경은 없다.
+
+**결론(권장, 미적용):** `mysqldump`를 그대로 쓰고, 접속 직후 세션의 읽기 시점을 고정한다.
+
+```text
+--init-command=SET SESSION tidb_snapshot = NOW(6) - INTERVAL 1 SECOND
+```
+
+`--single-transaction`은 계속 빼고 `--skip-lock-tables`는 유지한다. 새 도구, 권한, 의존성이 필요 없다.
+
+**문서 확인**
+
+| 내용 | 근거 |
+| --- | --- |
+| `UNLOCK TABLES`는 DDL 실행기로 처리되고, 실행기는 문장 종류를 보기 전에 새 트랜잭션을 연다(앞 트랜잭션이 끝남). 테이블 잠금이 꺼져 있으면 경고만 낸다 | [ddl.go](https://github.com/pingcap/tidb/blob/v8.5.3/pkg/executor/ddl.go) |
+| `mysqldump`는 `--single-transaction`일 때 트랜잭션을 연 뒤 `UNLOCK TABLES`를 보낸다. 나머지 `UNLOCK TABLES`는 테이블 잠금 옵션에서만 보낸다 | [mysqldump.cc](https://github.com/mysql/mysql-server/blob/mysql-8.4.13/client/mysqldump.cc) |
+| `--init-command`, `--init-command-add`는 접속할 때 문장을 실행한다 | 위 파일, 확보한 8.4.13의 `--help` |
+| `tidb_snapshot`은 세션 변수다. TSO나 일시를 주면 이후 `SELECT`가 그 시점을 읽는다 | [읽기 문서](https://github.com/pingcap/docs/blob/release-8.5/read-historical-data.md), [시스템 변수](https://github.com/pingcap/docs/blob/release-8.5/system-variables.md) |
+| 이 상태에서는 쓰기와 DDL 실행이 거부된다 | [adapter.go](https://github.com/pingcap/tidb/blob/v8.5.3/pkg/executor/adapter.go) |
+| 설정할 때 미래 시점과 GC 안전 지점보다 오래된 시점을 거부한다 | [set.go](https://github.com/pingcap/tidb/blob/v8.5.3/pkg/executor/set.go) |
+| `FLUSH TABLES WITH READ LOCK`은 지원하지 않고 `tidb_snapshot`을 쓰라고 안내한다 | [simple.go](https://github.com/pingcap/tidb/blob/v8.5.3/pkg/executor/simple.go) |
+| GC 보존은 기본 10분, Starter는 10분~168시간 | [시스템 변수](https://github.com/pingcap/docs/blob/release-8.5/system-variables.md) |
+| Starter의 제한 변수 목록에 `tidb_snapshot`은 없다(없다는 것으로 판단한 것이라 실제 확인이 필요) | [TiDB X 제한](https://github.com/pingcap/docs/blob/release-8.5/tidb-cloud/limited-sql-features-tidb-x.md) |
+
+**더미 환경 확인:** 실제 `mysqldump` 8.4.13을 127.0.0.1의 Node 대역 서버(TLS 없음, 더미 계정, 행 2개인 테이블 1개)에 붙였다. 권장 옵션에 위 init 명령을 더했다. 시험 코드는 지웠다.
+
+| 확인 | 결과 |
+| --- | --- |
+| 보낸 문장 | init 명령이 **첫 문장**. `START TRANSACTION`, `SAVEPOINT`, `LOCK`, `UNLOCK` 0건. 이후 `SET`, `SHOW`, `SELECT`만 |
+| 정상 | 종료 0, `INSERT` 2건, 완료 표시 |
+| init 명령 거부 | 접속 실패로 종료 2, 덤프 내용 없음. 스냅샷 없이 계속하지 않는다 |
+| 덤프 중 연결 끊김 | 종료 2(2013), 재접속 없음. 새 시점으로 이어 읽지 않는다 |
+
+**채택하지 않는 후보**
+
+| 후보 | 이유 |
+| --- | --- |
+| `--single-transaction` | 위의 `UNLOCK TABLES` 때문에 성립하지 않는다. 이를 끄는 옵션이 없다 |
+| `--lock-all-tables`, `--lock-tables` | TiDB가 지원하지 않거나 권한이 없다. 지원해도 업무 쓰기를 막는다 |
+| `tidb_read_staleness`, `AS OF TIMESTAMP` | 앞의 것은 문장마다 시점을 고른다. 뒤의 것은 `mysqldump`의 조회문에 넣을 수 없다 |
+| `UNLOCK TABLES`를 거르는 로컬 중계 | 프로토콜과 TLS를 직접 처리해야 한다. 위 방법이 있어 필요 없다 |
+| Dumpling | [Windows 배포본이 없고](https://github.com/pingcap/docs/blob/release-8.5/download-ecosystem-tools.md)(Toolkit은 Linux), [`PROCESS` 권한과 `-p` 비밀번호 인자](https://github.com/pingcap/docs/blob/release-8.5/dumpling-overview.md)를 안내한다. 기존 제외 사유가 그대로다 |
+| TiDB Cloud export | [잠금 없이 일관된 내보내기](https://github.com/pingcap/docs/blob/release-8.5/tidb-cloud/serverless-export.md)지만 로컬 파일은 `ticloud` CLI로 받아야 해 새 인증이 필요하다 |
+
+**제약**
+
+- 시점은 GC 안전 지점보다 새로워야 한다. 덤프가 GC 보존(기본 10분)보다 길어지면 실패할 수 있다. 지금 규모에는 여유가 있지만 데이터가 늘면 다시 본다. `tidb_gc_life_time` 변경은 전역 권한이 필요해 하지 않는다.
+- 덤프 중 DDL은 계속 금지한다.
+- TiDB 전용 변수다. MySQL로 옮기면 `--single-transaction`으로 되돌린다(옮긴 뒤에는 이 init 명령이 실패해 알 수 있다).
+- `NOW(6) - INTERVAL 1 SECOND`는 SQL 서버 시계와 TSO의 차이로 "미래 시점"이 되지 않게 1초 앞을 읽는다. 백업 시작 직전 1초의 쓰기는 들어가지 않는다.
+
+**후속 검증(각각 승인 필요)**
+
+1. `erp_dev`의 읽기 전용 세션에서 위 `SET`이 성공하는지, `@@tidb_snapshot`과 GC 보존값을 조회한다.
+2. 빈 DB에 후보 옵션으로 실제 덤프를 1회 실행한다.
+3. **스냅샷 효과 확인:** 테이블이 있어야 하고 덤프 중에 쓰기가 필요하다. 첫 마이그레이션([U25](#2-2-미해결-사항)) 뒤에 테스트 전용 테넌트로, 덤프 중 커밋한 행이 결과에 없고 테이블 사이가 어긋나지 않는지 본다.
+4. 1·2가 통과하면 스크립트에 적용하고 대역 시험에 init 명령을 고정한다. `--writes-stopped`는 **3까지 통과한 뒤에** 없앤다.
+
+**판단:** 적용할 수 있을 가능성이 높으나 TiDB에서 확인하지 않았다. 그전까지 쓰기 중지(`--writes-stopped`)를 **임시 방안**으로 유지한다(사용자 결정). **U1은 미해결**이다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
-| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지에 의존. 데이터가 있는 덤프, 회사 PC 사본, 복원 검증이 남음 |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지(임시)에 의존하며 [`tidb_snapshot` 방안](#2027-01-01-백업-일관성-확보-방안-검토u1)은 TiDB 미검증. 데이터가 있는 덤프, 회사 PC 사본, 복원 검증이 남음 |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
