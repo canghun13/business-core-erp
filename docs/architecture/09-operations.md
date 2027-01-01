@@ -1,6 +1,6 @@
 # 09. 배포·자원 보호·백업·이전
 
-상태: 설계(미구현). 단, 11절의 DB 계정 분리와 인증정보 도구 설치는 적용했다. 배경은 [ADR-0006](../adr/0006-free-hosting-and-environments.md). 아래 외부 한도는 2026-12-30 공식 문서 확인 값이며 바뀔 수 있다. 계정의 실제 값은 미확인이다.
+상태: 설계(미구현). 단, 11절의 DB 계정 구성과 인증정보 도구 설치는 적용했다. 배경은 [ADR-0006](../adr/0006-free-hosting-and-environments.md), [ADR-0010](../adr/0010-single-business-db-account.md). 아래 외부 한도는 2026-12-30 공식 문서 확인 값이며 바뀔 수 있다. 계정의 실제 값은 미확인이다.
 
 ## 1. 구성
 
@@ -84,18 +84,17 @@ DB가 하나이므로 시연·테스트 데이터는 **테넌트**로 분리한�
 - 모든 삭제 조건에 `tenant_id`를 포함하고, 외래키의 자식부터 작은 묶음으로 지운다.
 - 전역 테이블의 행은 `test-` 접두어와 실행 ID가 맞고 다른 테넌트가 참조하지 않을 때만 지운다.
 - 실행자, 대상, 삭제 행 수를 테스트 테넌트 밖에 남는 기록으로 보존한다.
-- 런타임 계정의 원장 `DELETE` 권한을 제한하게 되면 정리를 어떤 권한으로 실행할지 V3에서 정한다.
+- 업무 계정의 원장 `DELETE` 권한을 제한하게 되면 정리를 어떤 권한으로 실행할지 V3에서 정한다.
 
 ## 7. 배포와 마이그레이션
 
-- DB 계정 분리: 런타임(DML만), 마이그레이션(DDL). 계정과 권한은 [11절](#11-인증정보와-db-계정)을 따른다.
+- 런타임은 DML 전용 업무 계정을 쓰고, 마이그레이션만 root로 [수동 실행](#수동-마이그레이션)한다. 계정과 권한은 [11절](#11-인증정보와-db-계정)을 따른다.
 - 적용은 `prisma migrate deploy`만 사용한다. `migrate dev`, `migrate reset`, `db push`는 사용하지 않는다(초기화 위험, shadow DB 필요).
 - 마이그레이션 SQL은 DB를 만들지 않는 방식(이전 스키마와 새 스키마의 `prisma migrate diff`)으로 생성하고 검토한다. 이 절차는 V2에서 확인한다.
 - 생성 SQL은 `-o <파일>`로 저장하고 다음을 검토·수정한다. Prisma 7.10.1은 테이블을 `utf8mb4_unicode_ci`로 만들므로 [03](03-tenancy-and-data.md#3-키-설계)의 `utf8mb4_bin`에 맞게 고친다. 필드 이름 변경은 `DROP COLUMN`과 `ADD COLUMN`으로 생성되어 값이 사라지므로 [데이터 보존](#데이터-보존과-복구) 절차로 바꾼다.
-- 적용은 한 곳에서 한 번에 하나씩 한다. GitHub Actions 실행을 기본안으로 하며(Render 무료는 일회성 작업 미지원) 앱 기동 시 자동 실행하지 않는다.
+- 적용은 개발 PC에서 사람이 한 번에 하나씩 한다. CI, Render의 배포 단계, 앱 기동에서 자동 실행하지 않는다.
 - 추가뿐 아니라 열 변경·제거와 데이터 변환도 허용한다. 조건은 아래의 데이터 보존과 복구 가능성이다.
 - 순서: 백업 → 마이그레이션 → API 배포 → web 배포. 적용된 마이그레이션 파일은 수정하지 않는다.
-- Actions의 DB 접속 정보는 secret으로 보관하고 수동 승인을 건다(저장소 요금제 지원 여부 확인 필요).
 - TiDB 공개 엔드포인트의 IP 허용 목록은 여러 실행 위치의 가변 IP 때문에 적용이 어려울 수 있다(확인 필요).
 
 ### 데이터 보존과 복구
@@ -152,7 +151,7 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 
 | 변수 | 값 | 넣는 곳 |
 | --- | --- | --- |
-| `DATABASE_URL` | `erp_app` 계정의 접속 문자열. 형식은 [apps/api/.env.example](../../apps/api/.env.example) | **Dashboard만.** 저장소, `erp-secrets`, 문서, 채팅에 적지 않는다 |
+| `DATABASE_URL` | 업무 계정 `erp_dev`의 접속 문자열. 원본은 `erp-secrets`의 `dev.env` | Dashboard에 입력([복사 방법](#render에-접속값-넣기)). render.yaml, 이 저장소, 문서, 채팅에 적지 않는다 |
 | `DATABASE_SSL` | `true` (인증서·호스트 이름 검증) | render.yaml |
 | `DATABASE_POOL_SIZE` | `5` | render.yaml |
 | `CORS_ORIGINS` | `https://canghun13.github.io` (경로·끝 `/` 없음) | render.yaml |
@@ -164,16 +163,26 @@ DB가 하나이므로 스키마 변경은 배포 중인 API에 바로 영향을 
 
 - 비밀번호의 `@ : / ? # %` 등은 URL 인코딩한다. 계정 이름은 TiDB의 접두어를 포함한다.
 - Render는 환경 변수를 Docker build 인자로도 전달한다. Dockerfile에서 비밀값을 `ARG`로 받지 않는다(현재 `ARG` 없음).
-- `erp_migrate`와 root는 Render에 등록하지 않는다.
+- root는 Render에 등록하지 않는다.
+
+#### Render에 접속값 넣기
+
+PowerShell에서 저장소 루트 기준으로 실행한다. 값은 화면에 출력되지 않고 클립보드에만 담긴다.
+
+```powershell
+sops exec-env ..\erp-secrets\dev.env 'node -e process.stdout.write(process.env.DATABASE_URL) | clip'
+```
+
+Dashboard의 Environment에서 `DATABASE_URL`에 붙여 넣고 재배포가 포함된 저장을 고른다. 끝나면 `Set-Clipboard -Value $null`로 비우고, 클립보드 기록을 켰다면 그 항목도 지운다. `/health/ready` 200만으로는 계정을 알 수 없으므로 Dashboard에서 계정 이름도 확인한다.
 
 #### 서비스 생성
 
 사용자가 직접 한다. 결제 수단을 등록하지 않는다. **생성 과정에서 결제 수단이나 유료 플랜을 요구하면 중단한다**(Free 생성에 카드가 필요한지는 문서에 없다).
 
 1. **대상 `main` 커밋의 CI가 성공한 것을 확인한 뒤에만 생성한다.** `render.yaml`이 그 커밋에 있어야 한다. 검사가 실행 중이거나 실패했으면 진행하지 않는다. 최초 생성 때의 배포는 검사를 기다린다고 가정하지 않는다(문서에 없음).
-2. TiDB에 `erp_app`의 비밀번호가 준비돼 있는지 확인한다([보관 범위](#보관-범위)). 새로 정해야 하면 [비밀번호 재발급](#비밀번호-재발급)을 따른다.
+2. `dev.env`를 복호화할 수 있는지 확인한다([보관 범위](#보관-범위)).
 3. Render Dashboard에서 New → Blueprint를 고르고 이 저장소만 접근을 허용해 연결한다.
-4. 표시된 내용이 서비스 1개, Free, Singapore인지 확인하고 `DATABASE_URL`을 입력한다. **리전은 생성 후 바꿀 수 없다.** `sync: false` 값은 처음 만들 때만 묻는다. 이후에는 서비스의 Environment에서 고친다.
+4. 표시된 내용이 서비스 1개, Free, Singapore인지 확인하고 `DATABASE_URL`을 [입력](#render에-접속값-넣기)한다. **리전은 생성 후 바꿀 수 없다.** `sync: false` 값은 처음 만들 때만 묻는다. 이후에는 서비스의 Environment에서 고친다.
 5. 생성 직후 Blueprint의 Settings에서 **Auto Sync를 No**로 바꾼다.
 6. 서비스의 Auto-Deploy가 "After CI Checks Pass"인지 확인한다.
 7. 배정된 주소로 확인한다. `/health/live` 200, `/health/ready` 200.
@@ -363,14 +372,14 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 
 ### 계정과 권한
 
-| 계정 | 용도 | 상시 권한 (`test` DB) |
+| 계정 | 용도 | 권한 |
 | --- | --- | --- |
-| `erp_dev` | 개발(집·회사의 개발 실행, DB 통합 테스트) | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
-| `erp_app` | 공개 운영(배포한 API 런타임) | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
-| `erp_migrate` | 마이그레이션 | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `INDEX`, `REFERENCES` |
+| `erp_dev` | 업무 계정. 집·회사의 개발 실행, DB 통합 테스트, Render 런타임 | `test` DB의 `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
+| root | 관리자 작업, 수동 마이그레이션 | 전체 |
 
-- 세 계정 모두 전역 권한, `GRANT OPTION`, `DROP`이 없다.
-- 세 계정의 TLS 1.3 연결과 권한 목록 일치를 2026-12-30에 확인했다([검증 기록](10-verification-plan.md#2026-12-30-db-계정-분리와-외래키-인수인계)).
+- `erp_dev`에는 전역 권한, `GRANT OPTION`, DDL, `DROP`이 없고 추가하지 않는다.
+- `erp_app`과 `erp_migrate`는 DB에 남아 있지만 **쓰지 않는다.** 삭제·잠금·권한 변경은 별도 승인 사항이다.
+- `erp_dev`의 TLS 1.3 연결과 권한 목록을 2026-12-30에 확인했다([검증 기록](10-verification-plan.md#2026-12-30-db-계정-분리와-외래키-인수인계)).
 - **미확인:** 계정별 서버 `REQUIRE` 설정, 테이블 단위 권한. 확인하기 전에는 값을 정해 적지 않는다.
 
 접속 경로의 TLS는 [4절](#4-연결-풀)을 따른다. 앱은 `DATABASE_SSL=true`로 인증서와 호스트 이름을 검증하고, Prisma CLI는 `sslaccept=strict`를 쓴다.
@@ -379,27 +388,27 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 
 | 인증정보 | 보관 |
 | --- | --- |
-| `erp_dev` | `erp-secrets`의 SOPS 암호화 파일 |
-| `erp_migrate` | `erp-secrets`에 두지 않고 별도로 관리한다. 보관·주입 방법은 **미정** |
-| `erp_app`, 관리자(root) | `erp-secrets`에 두지 않는다 |
+| `erp_dev` | 원본은 `erp-secrets`의 SOPS 암호화 파일 `dev.env`. Render Dashboard에는 같은 값을 둔다 |
+| 관리자(root) | 파일, `erp-secrets`, Render, GitHub에 저장하지 않는다 |
 
 주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다. 우선순위는 항목 단위라서 주입하지 않은 항목은 `.env` 값이 적용된다([검증 기록](10-verification-plan.md#2027-01-01-주입한-환경-변수와-env의-우선순위u5)).
 
-### 마이그레이션의 임시 권한
+### 수동 마이그레이션
 
-`DROP` 권한은 테이블 삭제뿐 아니라 `TRUNCATE`도 허용하므로 상시로 두지 않는다. 권한 부여는 마이그레이션 승인을 대신하지 않으며, [데이터 보존과 복구](#데이터-보존과-복구)의 조건을 먼저 충족한다.
+root는 모든 권한을 가지므로 아래 순서가 유일한 보호 수단이다. 아직 실행한 적이 없다.
 
-1. 대상 마이그레이션, 필요한 권한, 복구 방법을 적고 승인을 받는다. 백업을 만든다.
-2. 관리자 계정으로 필요한 권한만 부여한다. 예: ``GRANT DROP ON `test`.* TO '<접두어>.erp_migrate'@'<호스트>';``
-3. `erp_migrate`로 `prisma migrate deploy`를 실행한다.
-4. **성공·실패와 관계없이** 바로 회수한다. 예: ``REVOKE DROP ON `test`.* FROM '<접두어>.erp_migrate'@'<호스트>';``
-5. `SHOW GRANTS`로 회수를 확인하고 부여·회수 일시와 실행자를 남긴다.
+1. 대상 마이그레이션, 영향, 복구 방법을 적고 승인을 받는다. [데이터 보존과 복구](#데이터-보존과-복구)의 조건을 먼저 충족한다.
+2. 백업을 만들고, 생성 SQL에서 `DROP`, `TRUNCATE`, 값이 바뀌는 문장을 검토한다.
+3. root의 `DATABASE_URL`과 `DATABASE_SSL=true`를 **그 명령을 실행하는 프로세스에만** 넣는다. 비밀번호를 파일, 명령행 인자, 명령 기록에 남기지 않는다. 입력 방법은 첫 마이그레이션 때 정해 검증한다.
+4. 같은 환경에서 `node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"`이 `root`인지 확인한다. 주입이 빠지면 Prisma CLI가 `apps/api/.env`를 읽는다.
+5. `prisma migrate deploy`만 실행한다. 끝나면 그 터미널을 닫는다.
+6. 실행 일시, 실행자, 적용한 마이그레이션을 남긴다.
 
 ### 비밀번호 재발급
 
 1. 관리자 계정으로 TiDB Cloud의 SQL 편집기에서 `ALTER USER ... IDENTIFIED BY ...`를 실행한다. 비밀번호를 명령행 인자, 로그, 문서, 채팅에 남기지 않는다. 관리자(root) 비밀번호는 TiDB Cloud 콘솔에서 재설정한다.
-2. 새 값을 [보관 범위](#보관-범위)의 위치에 반영한다. `erp_dev`는 `sops <암호화 파일>`로 편집해 `erp-secrets`에 반영하고, 다른 계정은 `erp-secrets`에 넣지 않는다.
-3. 그 계정을 쓰는 곳(각 PC의 `.env`, Render 환경 변수, GitHub Actions secret)을 갱신하고 `/health/ready`로 확인한다.
+2. `erp_dev`는 `sops <암호화 파일>`로 편집해 `erp-secrets`에 반영한다. root는 `erp-secrets`에 넣지 않는다.
+3. `erp_dev`를 바꾸면 Render 환경 변수와 각 PC를 함께 갱신하고 `/health/ready`로 확인한다.
 
 ### age 키 분실·유출
 
@@ -415,4 +424,4 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 | --- | --- |
 | 키 추가·제거·교체·복구 | SOPS 더미 환경에서 검증 **PASS**. 실제 인증정보 파일에는 수신자 추가만 실행했고 제거·교체·복구는 실행하지 않았다 |
 | 실제 암호화 파일의 주입 실행 | 집 PC에서만 확인했다. 회사 PC와 Linux는 미검증([기록](10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)) |
-| 비밀번호 재발급, 마이그레이션의 임시 권한 부여·회수 | 실행하지 않았다 |
+| 비밀번호 재발급, 수동 마이그레이션 | 실행하지 않았다 |

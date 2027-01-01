@@ -2,6 +2,7 @@
 
 - 상태: 승인 (프로젝트 기준서 v1.3에서 확정. 집·회사 간 암호화 파일 공유와 Linux 검증은 미완료)
 - 일자: 2026-12-31
+- 일부 대체: DB 계정 분리와 임시 `DROP`은 [ADR-0010](0010-single-business-db-account.md)
 
 ## 배경
 집·회사 PC와 Render가 하나의 DB를 쓴다([ADR-0006](0006-free-hosting-and-environments.md)). PC마다 인증정보를 손으로 옮기면 누락과 노출 위험이 있고, root 계정 하나를 쓰면 앱 코드의 결함이 DB 전체와 계정에 미친다. 추가 비용은 0원이어야 한다.

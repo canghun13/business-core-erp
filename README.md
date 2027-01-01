@@ -100,7 +100,7 @@ docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
 | `PORT` | `3000` | 호스팅이 지정하면 그 값을 쓴다 |
 | `NODE_OPTIONS` | `--max-old-space-size=384` | 512MB 인스턴스 기준. 메모리에 맞게 바꾼다 |
 | `CORS_ORIGINS` | 없음(모두 거부) | web의 정확한 origin |
-| `DATABASE_URL` | 없음 | 비밀값. 런타임 계정(`erp_app`) |
+| `DATABASE_URL` | 없음 | 비밀값. 업무 계정(`erp_dev`) |
 | `DATABASE_SSL` | `false` | TiDB는 `true` |
 | `DATABASE_POOL_SIZE` | `3` | 배포 시 `5` 이하 |
 | `API_DOCS_ENABLED` | `false` | |
@@ -113,7 +113,7 @@ docker run --rm --init -p 3000:3000 --memory=512m --cpus=0.1 erp-api
 [render.yaml](render.yaml)이 이 Dockerfile을 Render Free에 배포하는 설정이다. `main`의 CI가 모두 통과한 커밋 중 API에 영향을 주는 변경만 자동 배포한다. 서비스 생성, 환경 변수, 실패 대응, 다른 호스팅으로의 이전은 [09](docs/architecture/09-operations.md#render-백엔드-배포)를 따른다.
 
 - 생성 직후 Blueprint의 **Auto Sync를 No**로 바꾼다. 켜 두면 `render.yaml` 변경이 CI와 관계없이 반영될 수 있다.
-- `DATABASE_URL`(`erp_app`)은 Render Dashboard에만 입력한다.
+- `DATABASE_URL`(`erp_dev`)은 Render Dashboard에 입력한다. root를 넣지 않는다.
 
 ### 환경 변수
 
@@ -133,11 +133,11 @@ DB 통합 테스트는 접속 정보를 `apps/api/.env`(또는 셸 환경 변수
 npm run test:db
 ```
 
-현재 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 개발 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+현재 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 업무 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
 
 ### 인증정보
 
-공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 개발 계정 `erp_dev`만 저장하며 `erp_migrate`는 별도로 관리한다([보관 범위](docs/architecture/09-operations.md#보관-범위)). 이 저장소에는 넣지 않는다.
+공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 업무 계정 `erp_dev`만 저장하며 집·회사·Render가 이 값을 함께 쓴다([ADR-0010](docs/adr/0010-single-business-db-account.md), [보관 범위](docs/architecture/09-operations.md#보관-범위)). root는 관리자 작업과 수동 마이그레이션에만 쓰고 저장하지 않는다. 이 저장소에는 암호화 파일도 넣지 않는다.
 
 1. SOPS와 age를 설치한다. Windows는 `winget install SecretsOPerationS.SOPS`, `winget install FiloSottile.age` 후 터미널을 새로 연다.
 2. PC마다 키를 한 번 만든다. CMD 예: `mkdir "%APPDATA%\sops\age"` 후 `age-keygen -o "%APPDATA%\sops\age\keys.txt"`. 폴더나 키가 이미 있으면 그대로 쓴다.
@@ -148,7 +148,7 @@ npm run test:db
 sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 ```
 
-주입한 환경 변수는 `apps/api/.env`의 값보다 우선하도록 구현돼 있으나, 실제 주입 환경에서의 우선순위는 아직 검증하지 않았다. 암호화 파일 주입은 집 PC에서만 확인했고([검증 기록](docs/architecture/10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)), 회사 PC에서의 사용과 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
+주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다(Windows에서 더미 값으로 확인). 암호화 파일 주입은 집 PC에서만 확인했고([검증 기록](docs/architecture/10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)), 회사 PC에서의 사용과 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
 
 ## 문서
 
@@ -175,8 +175,9 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0004](docs/adr/0004-transactions-and-idempotency.md) | 트랜잭션과 멱등성 |
 | [ADR-0005](docs/adr/0005-money-and-costing.md) | 금액과 원가 |
 | [ADR-0006](docs/adr/0006-free-hosting-and-environments.md) | 무료 호스팅과 환경 |
-| [ADR-0007](docs/adr/0007-credential-management-sops-age.md) | 인증정보 관리와 DB 계정 |
+| [ADR-0007](docs/adr/0007-credential-management-sops-age.md) | 인증정보 관리(DB 계정 부분은 ADR-0010이 대체) |
 | [ADR-0008](docs/adr/0008-openapi-type-generation.md) | web의 API 타입 생성 |
 | [ADR-0009](docs/adr/0009-render-deployment.md) | Render 배포 방식 |
+| [ADR-0010](docs/adr/0010-single-business-db-account.md) | 단일 업무 DB 계정 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.

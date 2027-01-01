@@ -44,6 +44,6 @@ services:
         value: 'true'
       - key: DATABASE_POOL_SIZE
         value: '5'
-      # 처음 만들 때 Dashboard에서 입력한다. 런타임 계정(erp_app)만 쓴다.
+      # 처음 만들 때 Dashboard에서 입력한다. 업무 계정(erp_dev)만 쓴다. root를 넣지 않는다.
       - key: DATABASE_URL
         sync: false
