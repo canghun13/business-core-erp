@@ -1,6 +1,6 @@
 # 10. 초기 검증 계획
 
-상태: **V1은 확인 완료, V2·V3·V10은 일부 확인, 나머지는 미검증**(2026-12-31 기준). 결과는 실행 일자, 버전, 근거와 함께 이 문서에 기록한다. 실행하지 않은 항목을 통과로 표시하지 않는다.
+상태: **V1·V8은 확인 완료(V8은 소량의 합성 데이터), V2·V3·V7·V10은 일부 확인, 나머지는 미검증**(2027-01-01 기준). 결과는 실행 일자, 버전, 근거와 함께 이 문서에 기록한다. 실행하지 않은 항목을 통과로 표시하지 않는다.
 
 ## 1. 순서
 
@@ -182,48 +182,104 @@ DB에 접속하지 않았고 DB를 바꾸지 않았다. 회사 PC의 `apps/api/.
 
 계정에 `CREATE`가 없는 `erp_dev`만으로는 시험 테이블을 만들 수 없고, 현재 `test` DB에는 테이블이 없다(2026-12-30 기록 기준).
 
-### 보류 검증의 실행 절차 (미실행)
+### U6 실행 절차
 
-아래 절차는 [ADR-0010](../adr/0010-single-business-db-account.md)에 맞춘 것이다. 시나리오는 `erp_dev`를 `sops exec-env`로 주입해 실행하고, 시험 테이블의 생성·삭제만 root로 [수동 마이그레이션](09-operations.md#수동-마이그레이션) 규칙에 따라 실행한다.
+U6의 절차다. 2027-01-01에 한 번 실행했다([결과](#2027-01-01-u6-실제-마이그레이션과-무결성-검증), [준비 기록](#2027-01-01-u6-실행-준비)). **다시 실행하려면 2단계부터의 DB 변경을 새로 승인받는다.**
 
-**계정 확인:** `DATABASE_URL`이 주입되지 않으면 Prisma CLI와 테스트는 `apps/api/.env`를 읽는다. 회사 PC에서는 root다. DB에 접속하는 명령 전에 같은 환경에서 아래를 실행해 계정 이름이 기대와 같은지 확인한다. 오류가 나거나 다르면 중단한다.
+#### 대상
 
-```text
-node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"
+| 파일([u6-trial](../../apps/api/test/u6-trial)) | 내용 |
+| --- | --- |
+| `stage1` | 테이블 3개: `u6_trial_item`, `u6_trial_balance`, `u6_trial_line`(복합 FK, `RESTRICT`, `utf8mb4_bin`) |
+| `stage2` | 의도한 실패 1: 같은 열을 두 번 추가(1060). 첫 문장은 남는다 |
+| `stage3` | 수정본: `note` 열 추가 |
+| `stage4` | 의도한 실패 2: 같은 인덱스를 두 번 생성(1061). 셋째 문장은 실행되지 않는다 |
+| `undo-note.sql`, `remainder.sql` | 실패 1의 되돌리기, 실패 2의 나머지 적용 |
+| `cleanup-tables.sql`, `cleanup-history.sql` | 시험 테이블 3개와 `_prisma_migrations` 삭제 |
+
+시험 SQL은 `apps/api/prisma/` 밖에 있어 실제 마이그레이션 이력에 섞이지 않고, API 이미지와 Render 배포 필터에도 들어가지 않는다. 시나리오는 [u6-trial.u6-test.ts](../../apps/api/test/u6-trial.u6-test.ts)이며 `erp_dev`로만 실행하고 DDL을 하지 않는다. 행은 실행마다 새 테넌트에 수십 건 이내다.
+
+#### 승인 항목
+
+1. `test` DB에 위 테이블 3개와 `_prisma_migrations` 생성, `ALTER`·`CREATE INDEX`
+2. 의도한 실패 2회와 `resolve --rolled-back`, `resolve --applied`
+3. 위 네 테이블 `DROP`. `_prisma_migrations` 삭제를 승인하지 않으면 **2단계를 시작하지 않는다.** 남기면 첫 실제 마이그레이션의 이력과 섞인다.
+
+#### 명령
+
+저장소 루트의 PowerShell 기준이다. `dev`와 `state`를 먼저 정의한다. root 비밀번호는 `dev`를 부를 때마다 숨겨 입력한다.
+
+```powershell
+Set-Location C:\Users\cangh\portfolio\business-core-erp
+$T = 'apps/api/test/u6-trial'
+function dev($a) { sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- $a" }
+function state { Push-Location apps/api; sops exec-env ../../../erp-secrets/dev.env "node ../../scripts/jest.mjs --config jest.u6.config.js -t state"; Pop-Location }
 ```
 
-**시험 파일:** 저장소 밖 폴더에 `schema.prisma`와 `migrations/`(`migration_lock.toml`의 `provider = "mysql"`, `<시각>_trial/migration.sql`)를 둔다. `migrate status`와 `migrate deploy`에 `--schema`로 이 스키마를 지정한다. 설정에 `migrations.path`가 없으므로 스키마 옆의 `migrations`를 쓴다(설치된 Prisma 7.10.1 코드로 확인, 미실행).
+집 PC가 아니면 `Set-Location`의 경로만 바꾼다. `apps/api/.env`가 있는 PC에서도 `sops exec-env`의 값이 우선하며, 시나리오는 `erp_dev`가 아니면 접속 전에 거부한다.
 
-아래 순서를 지키며, 1번 승인 전에는 테이블을 만들지 않는다. [U25](#2027-01-01-u25-해결-처리와-u6-보류-해제) 해결로 이 절차의 보류는 풀렸다. **실제 DB의 `deploy`·`resolve`와 `npm run db:migrate` 진입점은 이 절차에서 처음 확인한다.**
+#### 순서
 
-**선행 조건(순서대로)**
+각 단계의 기대 결과가 다르면 **멈추고 `state`를 남긴 뒤 보고한다.** 다음 단계나 정리를 임의로 진행하지 않는다.
 
-| 순서 | 조건 | 상태 |
+| # | 실행 | 기대 결과 |
 | --- | --- | --- |
-| 1 | Linux에서 `test:migrate` 통과(CI) 후 실제 DB 주소 차단 해제 | 완료(CI #89, PR #45 병합) |
-| 2 | 실행자가 터미널에서 root 비밀번호를 입력할 수 있음 | 집 PC PowerShell에서 실제 입력 확인. 회사 PC 미확인 |
-| 3 | `erp_dev`로 만든 사전 백업([09](09-operations.md#논리-백업)) | 빈 DB 백업은 확인 |
-| 4 | root로 **읽기 전용** `status` 1회(별도 승인). TLS, 인증 방식, 연결 수 확인 | [완료](#2027-01-01-실제-tidb의-migrate-status-확인u25) |
-| 5 | 아래 1번의 테이블·root 사용 승인 | 미승인 |
+| 0 | `main`이 최신이고 작업 폴더가 깨끗한지 확인. DB를 쓰는 개발 실행과 테스트를 멈춘다 | — |
+| 1 | `state` (읽기 전용) | `tables: []`. 하나라도 있으면 중단 |
+| 2 | 사전 백업과 확인(아래) | `테이블 0개, 행 0개` |
+| 3 | `dev "status --schema $T/stage1/schema.prisma"` | 미적용은 `u6_trial_base` 하나 |
+| 4 | `dev "deploy --schema $T/stage1/schema.prisma"` 후 `status` | 적용 성공, `up to date` |
+| 5 | 시나리오(아래) 후 `state` | 전부 통과. 이력 1행, 시험 테이블에 행 있음 |
+| 6 | 데이터가 있는 상태의 백업과 확인(아래) | `--inspect`의 테이블별 행 수가 5의 `state`와 같다 |
+| 7 | `dev "deploy --schema $T/stage2/schema.prisma"` | `P3018`, 1060 |
+| 8 | `dev "status --schema $T/stage2/schema.prisma"`, `state` | `u6_trial_note` 실패, 이력의 `finished_at`이 `null` |
+| 9 | `dev "execute --file $T/undo-note.sql"` | 성공. 실패하면 `note` 열이 없다는 뜻이므로 중단 |
+| 10 | `dev "resolve --rolled-back 20270102000100_u6_trial_note --schema $T/stage2/schema.prisma"` | `marked as rolled back` |
+| 11 | `dev "deploy --schema $T/stage3/schema.prisma"` 후 `status` | 적용 성공, `up to date` |
+| 12 | `dev "deploy --schema $T/stage4/schema.prisma"` 후 `status` | `P3018`, 1061. `u6_trial_index` 실패 |
+| 13 | `dev "execute --file $T/remainder.sql"` | 성공 |
+| 14 | `dev "resolve --applied 20270102000200_u6_trial_index --schema $T/stage4/schema.prisma"` | `marked as applied` |
+| 15 | `dev "status --schema $T/stage4/schema.prisma"`, `dev "deploy --schema $T/stage4/schema.prisma"`, `state` | `up to date`, `No pending`. 이력 5행(실패 2개는 `rolled_back_at` 있음) |
+| 16 | **`state`의 `migration_name`이 모두 `u6_trial`인지 확인** | 다른 이름이 있으면 18을 하지 않는다 |
+| 17 | `dev "execute --file $T/cleanup-tables.sql"` | 성공 |
+| 18 | `dev "execute --file $T/cleanup-history.sql"` | 성공 |
+| 19 | `state`, `dev "status"` | `tables: []`, `not managed by Prisma Migrate`(종료 코드 1) |
+| 20 | 일시, 실행자, 결과를 이 문서에 기록. 백업 두 개에 `.verified` 작성([09](09-operations.md#보관)) | — |
 
-명령은 `sops exec-env … "npm run db:migrate -- <명령>"`이다. 아래 3번의 `migrate status`, `migrate deploy`는 `status --schema <파일>`, `deploy --schema <파일>`로, 5번의 `prisma db execute --file`은 `execute --file <SQL>`로 실행한다. 아래의 "계정 확인"은 시험 시나리오(`erp_dev`)에만 해당한다.
+2와 6의 백업:
 
-1. **승인:** 만들고 삭제할 테이블(`test_item`, `test_balance`, `test_line`, `_prisma_migrations`)과 root 사용을 승인받는다. `_prisma_migrations` 삭제를 승인받지 못하면 `migrate deploy`를 실행하지 않는다.
-2. **사전 확인:** 테이블 목록을 기록한다. 위 네 테이블 중 하나라도 있으면 중단한다. 특히 `_prisma_migrations`가 있으면 실제 마이그레이션 이력이므로 시험하지 않는다.
-3. **적용:** root로 `npm run db:migrate -- status --schema <파일>`을 실행해 적용 대상이 시험 마이그레이션뿐인지 확인한 뒤 `migrate deploy`한다. SQL의 콜레이션은 `utf8mb4_bin`, 관계 동작은 `RESTRICT`여야 한다. 시험 중에는 다른 곳에서 마이그레이션하지 않는다. 실패하면 다시 적용하지 않고 5번으로 간다. TiDB DDL은 묶어서 롤백되지 않아 일부 테이블만 남을 수 있고, 실패 기록이 있으면 다음 `deploy`가 거부된다.
-4. **검증:** `erp_dev`로 `_prisma_migrations`의 이름과 완료 시각을 조회한 뒤 아래 시나리오를 실행한다. 행은 수십 건 이내로 한다.
-5. **정리:**
-   1. 테이블 목록을 조회하고, `_prisma_migrations`가 있으면 `migration_name`이 시험 마이그레이션뿐인지 확인한다. 다른 이름이 있으면 이 테이블은 삭제하지 않고 보고한다.
-   2. root로 `prisma db execute --file`을 실행해 `test_line`, `test_balance`, `test_item`, `_prisma_migrations` 순으로 **이 시험에서 만든 테이블만** 삭제한다.
-   3. 테이블 목록이 2번 기록과 같은지 확인하고, 시험 폴더를 지운다.
+```powershell
+$env:ERP_BACKUP_DIR = '../erp-backups'
+$env:ERP_BACKUP_RECIPIENTS = '<erp-secrets/.sops.yaml의 두 공개키, 쉼표 구분>'
+$env:ERP_AGE_IDENTITY = "$env:APPDATA\sops\age\keys.txt"
+sops exec-env ../erp-secrets/dev.env "npm run backup:db -- --kind pre-change --label u6-trial --writes-stopped"
+npm run backup:db -- --inspect ../erp-backups/<방금 만든 파일>
+```
+
+6에서는 `--label u6-trial-data`를 쓴다. 두 파일은 다른 PC에도 복사한다([09](09-operations.md#보관)). 백업이 실패하면 멈춘다.
+
+5의 시나리오:
+
+```powershell
+Push-Location apps/api
+sops exec-env ../../../erp-secrets/dev.env "node ../../scripts/jest.mjs --config jest.u6.config.js"
+Pop-Location
+```
 
 | 시나리오 | 통과 기준 |
 | --- | --- |
-| 커밋 | 트랜잭션 밖의 연결에서 커밋 전에는 안 보이고 커밋 후에 보인다 |
-| 롤백 | 중간 예외와 FK 위반 뒤에 앞서 넣은 행이 남지 않는다 |
-| 같은 잔액의 동시 차감(`FOR UPDATE`) | 재고 5에 10건 요청 시 5건 성공, 잔액 0, 음수 없음 |
-| 같은 코드의 동시 삽입 | 1건만 성공, 나머지는 유일 제약 오류(P2002) |
-| 반대 순서의 잠금 | 교착이 오류로 전달되고 트랜잭션 전체 재시도로 성공 |
+| 설정·스키마 | `foreign_key_checks`와 `tidb_enable_foreign_key` 켜짐, 비관적, `REPEATABLE-READ`, `utf8mb4_bin`, FK 2개 `RESTRICT` |
+| 커밋·롤백 | 커밋 전에는 다른 연결에서 안 보임. 예외와 FK 위반 뒤에 행이 남지 않음 |
+| 외래키 | 다른 테넌트의 행 참조 1452. 참조 중인 행의 삭제·키 변경 1451. `DECIMAL(19,6)` 값 보존 |
+| 유일 제약 | 같은 코드 동시 삽입 5건 중 1건 성공(나머지 1062). 다른 테넌트, 대소문자가 다른 코드는 성공 |
+| 잔액 차감 | 재고 5에 10건 요청 시 5건 성공, 잔액 0 |
+| 교착 | 반대 순서 잠금에서 1213 한 번, 트랜잭션 전체 재시도로 성공 |
+
+#### 실패했을 때
+
+- `deploy`가 **의도하지 않게** 실패하면 다시 적용하지 않는다. TiDB DDL은 묶어서 롤백되지 않으므로 `state`로 남은 테이블을 확인하고, 승인받은 범위(시험 테이블 3개와 이력)의 정리(16~19)만 한다.
+- 시나리오가 실패해도 DB 구조는 바뀌지 않는다. 원인을 기록한 뒤 7 이후를 진행할지 정한다.
+- 기존 테이블과 데이터가 없어 복원할 대상은 없다. 복구는 시험 테이블 삭제다. 백업 복원은 하지 않는다.
 
 ### 2026-12-31, 의존성 보안 검토
 
@@ -614,7 +670,7 @@ Windows 11, Node 24.21.0, npm 11.19.0. [재검토](#2026-12-31-의존성-보안-
 | 시험 테이블 | 저장소에 모델·마이그레이션이 없고, 앞선 시험 테이블은 삭제했다([기록](#2026-12-30-db-계정-분리와-외래키-인수인계)). 현재 테이블 목록은 조회하지 못했다 |
 | 테이블 생성·정리 | `erp_migrate` 인증정보가 없고(U7), 이번 작업은 `DROP`을 금지해 만든 테이블을 정리할 수 없다 |
 
-root로 대신 실행하지 않았다. [보류 검증의 시나리오](#보류-검증의-실행-절차-미실행)(커밋, 롤백, 동시 차감, 동시 삽입, 교착 재시도)는 **모두 미검증**이며 시험 코드도 만들지 않았다.
+root로 대신 실행하지 않았다. [보류 검증의 시나리오](#u6-실행-절차)(커밋, 롤백, 동시 차감, 동시 삽입, 교착 재시도)는 **모두 미검증**이며 시험 코드도 만들지 않았다.
 
 **변경:** `npm run test:db`는 접속 계정이 `erp_dev`가 아니면 접속 전에 실패한다([db-account.ts](../../apps/api/test/db-account.ts)). 이전에는 이 PC에서 root로 접속했다. 계정 이름만 확인하며 권한은 기존 읽기 전용 검증이 조회한다.
 
@@ -1536,18 +1592,73 @@ Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고**
 
 [ADR-0012](../adr/0012-migration-auth-relay.md)는 채택 당시 원문을 그대로 둔다. 상태 줄의 "실제 DB에서는 아직 실행하지 않았다"는 그 시점의 기록이며, 이후 결과는 이 문서가 기준이다.
 
-**U6의 보류를 해제한다.** 실제 마이그레이션은 아직 실행하지 않았고, 시험 테이블의 생성·삭제와 root 사용은 [절차](#보류-검증의-실행-절차-미실행)의 승인을 따로 받는다.
+**U6의 보류를 해제한다.** 실제 마이그레이션은 아직 실행하지 않았고, 시험 테이블의 생성·삭제와 root 사용은 [절차](#u6-실행-절차)의 승인을 따로 받는다.
+
+### 2027-01-01, U6 실행 준비
+
+`main` 22cdc4d, Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았다.** [실행 절차](#u6-실행-절차), 시험 SQL, 시나리오를 만들었다.
+
+| 확인(DB 없음) | 결과 |
+| --- | --- |
+| 절차 17개 명령을 실제 schema engine으로 대역 서버에 리허설(저장소의 시험 폴더·SQL 그대로) | 예상한 종료 코드와 메시지(`P3018`, `resolve`, `up to date`, `No pending`), `migrate` 연결 2개, `execute` 1개. 이력 5행 |
+| 시나리오의 오류 번호 판별(실제 Prisma·MariaDB 어댑터 + 대역) | 트랜잭션 안팎에서 1062, 1213, 1451이 `originalCode`로 전달 |
+| 계정 제한, 접속 실패 출력 | root는 접속 전에 거부. 오류에는 번호와 Prisma 코드만 남음 |
+| 단계 폴더의 공통 SQL, 정리 대상 | `test:migrate`에 회귀 시험 추가 |
+| `npm run check` | 통과 |
+
+**대역은 SQL을 실행하지 않는다.** 따라서 다음은 실행해야 안다: 시험 SQL의 TiDB 문법, 1060·1061에서의 부분 적용, `information_schema.referential_constraints`의 내용, 시나리오 전체의 결과.
+
+**영향 검토**
+
+| 대상 | 영향 |
+| --- | --- |
+| 공개 서비스(Render) | API는 `/health/ready`의 `SELECT 1`만 DB에 보낸다. 시험 테이블을 쓰지 않는다. 이 변경의 파일은 배포 필터 밖이라 병합해도 재배포되지 않는다 |
+| GitHub Pages | 변경 없음 |
+| 기존 데이터 | 테이블 0개(U1 백업 기록, 실행 1단계에서 다시 확인). `erp_dev`의 DB 단위 권한은 새 테이블에도 적용된다. 넣는 값은 합성 데이터다 |
+| 무료 한도 | 수십 행, 짧은 트랜잭션 |
+| TiDB 자동 백업 | 시험 테이블이 그 시점의 백업에 포함될 수 있다 |
+
+### 2027-01-01, U6 실제 마이그레이션과 무결성 검증
+
+`main` 22cdc4d에 커밋하지 않은 U6 준비 파일을 더한 작업 폴더(0단계의 "깨끗함"과 다르다), Windows 11, Node 24.21.0, Prisma 7.10.1, TiDB Cloud Starter의 `test` DB. 사용자가 생성·변경, 의도한 실패와 `resolve`, 삭제를 승인했다. root 명령은 사용자가 비밀번호를 숨김 입력해 `npm run db:migrate`로 직접 실행했고, `erp_dev` 단계(`state`, 백업, 시나리오)는 AI 에이전트가 실행했다. 다른 PC의 개발 실행·테스트 중단은 사용자의 실행 조건이며 따로 확인하지 않았다.
+
+| 단계 | 결과 | 확인 근거 |
+| --- | --- | --- |
+| 1~2 시작 상태, 사전 백업 | 테이블 0개. 백업 검사 통과(테이블 0개, 행 0개) | `state`, `--inspect` |
+| 3~4 첫 `deploy` | 테이블 3개, 이력 1행 | `state` |
+| 5 시나리오 | 11개 통과(`state` 1개 포함) | Jest |
+| 6 데이터 백업 | 이력 1, balance 3, item 9, line 1(합 14행). DB에서 센 값과 일치 | `--inspect`, `state` |
+| 7~8 의도한 실패 1 | 둘째 문장에서 1060. 첫 문장의 `note` 열은 남음 | 이력의 `logs`, `information_schema` |
+| 9~11 `resolve --rolled-back`과 수정본 | 실패 행에 `rolled_back_at`, 수정본은 새 행으로 적용 | `state` |
+| 12 의도한 실패 2 | 둘째 문장에서 1061. 첫 인덱스만 생기고 셋째 문장은 실행 안 됨 | 이력의 `logs`, `information_schema` |
+| 13~15 `resolve --applied` | 실패 행은 `rolled_back_at`, 적용 행이 추가돼 이력 5행. `status`는 `up to date`, `deploy`는 `No pending` | `state`, 사용자가 전달한 출력 |
+| 16~19 정리 | 삭제 직전 대상 4개, 이력 이름 전부 `u6_trial`, 행 수 3·9·1 확인. 두 SQL 성공, `status`는 `not managed`(종료 코드 1), 테이블 0개 | `state`, 사용자가 전달한 출력 |
+
+3~14단계의 터미널 출력은 전달받지 않았고 표의 근거로 확인했다. 15단계의 출력은 마이그레이션 위치를 `prisma/migrations`로 표시했지만 개수 3개는 `stage4`와 같고, `apps/api/prisma/migrations`는 없다.
+
+**시나리오에서 확인한 것:** 비관적·`REPEATABLE-READ`·외래키 검사 설정, `utf8mb4_bin`, `RESTRICT`, 커밋 가시성, 예외와 FK 위반의 롤백, 다른 테넌트 참조 거부(1452), 참조 행의 삭제·키 변경 거부(1451), `DECIMAL(19,6)` 보존, 동시 삽입 5건 중 1건 성공(1062), `FOR UPDATE` 차감 10건 중 5건 성공, 교착(1213) 뒤 전체 재시도 성공. 한 번 실행한 결과다.
+
+**실행 중 고친 것:** 4단계 뒤 `state`가 `TypeError`로 실패했다. 이력의 `applied_steps_count`(`BigInt`)를 출력하지 못하는 시험 코드의 결함이었다. 읽기 전용 출력만 고쳐 다시 조회한 뒤 진행했고, 같은 조회에 `logs`, 열, 인덱스를 더했다.
+
+**백업(저장소 밖 `erp-backups`, 집 PC):**
+
+- `erp-20270101T111243Z-pre-change-u6-trial.sql.age`: 빈 DB. `.verified`를 적었다.
+- `erp-20270101T111752Z-pre-change-u6-trial-data.sql.age`: 데이터 14행. [U1](#2-2-미해결-사항)에 쓰도록 `.verified`를 적지 않아 계속 보관 대상이다(20단계와 다르다). 이력은 첫 적용 1행인 시점이다.
+
+다른 PC 사본은 만들지 않았다.
+
+**남은 항목:** 업무 테이블이 생기면 그 스키마와 잠금 쿼리로 다시 확인한다. 기존 데이터를 바꾸는 마이그레이션, 적용 도중의 중단(Ctrl+C·연결 끊김), 잠금 대기 초과, Prisma 모델 API와 `uuid(7)`, 선택 참조는 확인하지 않았다. 새 시험 파일은 Linux CI를 거치지 않았다. 회사 PC는 [U26](#2-2-미해결-사항), 남는 위험은 [U27](#2-2-미해결-사항), 복원은 [U1](#2-2-미해결-사항)이다. 실제 업무 마이그레이션은 아직 없다.
 
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
-| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지(임시)에 의존하며 [`tidb_snapshot` 방식](#2027-01-01-tidb-스냅샷-백업-실제-확인u1)은 빈 DB에서 적용 확인, 덤프 중 쓰기는 미검증. 데이터가 있는 덤프, 회사 PC 사본, 복원 검증이 남음 |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지(임시)에 의존하며 [`tidb_snapshot` 방식](#2027-01-01-tidb-스냅샷-백업-실제-확인u1)은 빈 DB에서 적용 확인, 덤프 중 쓰기는 미검증. [데이터가 있는 덤프](#2027-01-01-u6-실제-마이그레이션과-무결성-검증)(시험 테이블 14행)의 행 수 일치 확인. 덤프 중 쓰기, 회사 PC 사본, 복원 검증이 남음 |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 일부 확인. 집 PC에서만 암호화 파일 주입·DB 테스트·앱 기동을 확인했다([기록](#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)). 환경 변수 우선순위는 Windows에서 더미 값으로 확인했다([기록](#2027-01-01-주입한-환경-변수와-env의-우선순위u5)). 회사 PC(root `.env` 제거 포함)와 Linux는 미검증 |
-| U6 | TiDB 트랜잭션·동시성 미검증. 시험 테이블이 없다. 실제 `deploy`·`resolve`와 `npm run db:migrate` 진입점도 실행한 적이 없다 | 잠금·동시성 설계와 적용·복구 절차를 실제로 확인하지 못했다 | 미해결. [U25 해결로 보류 해제](#2027-01-01-u25-해결-처리와-u6-보류-해제). 시험 테이블의 root 생성·삭제를 승인받아 [절차](#보류-검증의-실행-절차-미실행)를 실행한다. `resolve`는 실패 이력이 생겼을 때만 의미가 있어 실패 시나리오의 승인이 함께 필요하다 |
+| U6 | TiDB 트랜잭션·동시성과 실제 `deploy`·`resolve`, `npm run db:migrate` 진입점 | — | **해결(2027-01-01).** 시험 테이블로 확인하고 삭제했다([기록](#2027-01-01-u6-실제-마이그레이션과-무결성-검증)). 업무 테이블의 스키마·잠금 쿼리는 모듈 작업에서 다시 확인한다 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | — | **종료(2027-01-01).** 계정 통합으로 `erp_migrate`를 쓰지 않는다. 검증에 성공해 해결한 것이 아니다([기록](#2027-01-01-erp_migrate-검증-시도u7)) |
 | U8 | 의존성 취약점 18건(운영 0, 높음 0). [적용 기록](#2026-12-31-의존성-override-적용u8) | 남은 것은 Jest 계열 개발 도구에 한정된다 | 일부 해결. Linux·CI·Docker 실행은 확인([기록](#2027-01-01-의존성-관리-잔여-확인u8u13)). Jest 계열은 상위 패키지 수정 대기 |
 | U9 | Render에서 클라이언트 IP를 안전하게 판별할 방법 | **확인됨:** 서로 다른 네트워크가 분 30회를 함께 쓴다(2026-12-31). 전달 구조는 한 번 관찰했고 Render의 보증은 없다 | 미해결. [권장 방안](09-operations.md#프록시-주소와-전달-헤더-검증)의 Render 답변, ADR·승인, 배포 후 위조 방어 검증이 필요하다. 로그인 구현·공개 전 해결(V6) |
@@ -1566,7 +1677,7 @@ Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고**
 | U22 | CORS 정책과 preflight | 허용 메서드·헤더 고정과 차단을 운영에서 확인했다(2026-12-31, Chromium). preflight에 보안 헤더가 없는 것은 본문 없는 204라 그대로 둔다 | **해결**. 계약이 늘면 허용 목록을 고침 |
 | U23 | 공개 서비스의 환경 변수에 있던 root 비밀번호 | 유출 정황은 확인한 바 없다. 교체하면 root를 쓰는 곳(회사 PC의 `.env`)을 함께 정리해야 한다 | 사용자 판단 필요 |
 | U24 | 쓰지 않는 `erp_app`·`erp_migrate` 계정이 DB에 남음 | 비밀번호는 저장돼 있지 않지만 권한은 그대로다 | 삭제·잠금 여부는 별도 승인 |
-| U25 | root 수동 마이그레이션의 실행 방식. Prisma 7.10.1이 접속 문자열을 명령 인자로 넘긴다 | — | **해결(2027-01-01).** [인증 중계](../adr/0012-migration-auth-relay.md)와 [실제 DB `status` 확인](#2027-01-01-실제-tidb의-migrate-status-확인u25). 남은 항목은 U6, U26, U27([처리](#2027-01-01-u25-해결-처리와-u6-보류-해제)) |
+| U25 | root 수동 마이그레이션의 실행 방식. Prisma 7.10.1이 접속 문자열을 명령 인자로 넘긴다 | — | **해결(2027-01-01).** [인증 중계](../adr/0012-migration-auth-relay.md)와 [실제 DB `status` 확인](#2027-01-01-실제-tidb의-migrate-status-확인u25). 남은 항목은 U26, U27(U6은 해결)([처리](#2027-01-01-u25-해결-처리와-u6-보류-해제)) |
 | U26 | 회사 PC에서 마이그레이션 실행기를 실행한 적이 없다 | 터미널 입력, 프로세스 확인(PowerShell)이 그 환경에서 다르게 동작할 수 있다. 확인에 실패하면 접속을 거부한다 | 환경 호환성 잔여 항목. 회사 PC에서 처음 쓸 때 `status`를 승인받아 확인한다 |
 | U27 | Prisma가 접속 문자열을 명령 인자로 넘기는 동작([#30763](https://github.com/prisma/orm/issues/30763))과 인증 중계의 남는 위험 | 같은 사용자·관리자의 코드 실행과 `erp-secrets` 쓰기 권한은 막지 못한다 | 위험을 받아들이고 추적한다. 첫 적용 전과 Prisma를 올릴 때 확인하고, 수정되면 중계를 없애는 ADR로 대체한다 |
 

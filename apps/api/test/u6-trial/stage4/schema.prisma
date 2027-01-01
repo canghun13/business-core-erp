@@ -1,0 +1,4 @@
+// U6 시험 4단계. 저장소의 실제 스키마가 아니다.
+datasource db {
+  provider = "mysql"
+}
