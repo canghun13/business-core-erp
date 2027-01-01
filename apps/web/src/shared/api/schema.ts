@@ -1,5 +1,19 @@
 // 자동 생성 파일. 직접 고치지 않는다. 저장소 루트에서 `npm run api:types`로 다시 만든다.
 
+export interface ProblemFieldError {
+  field: string;
+  code: string;
+}
+
+export interface ProblemDetails {
+  type: string;
+  title: string;
+  status: number;
+  code: string;
+  traceId: string;
+  errors: ProblemFieldError[];
+}
+
 export namespace Health {
   /**
    * No description

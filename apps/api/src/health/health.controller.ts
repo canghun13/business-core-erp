@@ -1,6 +1,7 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import { ApiOkResponse, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Database } from '../common/database.js';
+import { ApiProblemResponse } from '../common/problem.js';
 
 const okSchema = {
   type: 'object' as const,
@@ -23,7 +24,8 @@ export class HealthController {
   /** DB 연결 확인. 상시 폴링하지 않는다. */
   @Get('ready')
   @ApiOkResponse({ schema: okSchema })
-  @ApiServiceUnavailableResponse()
+  @ApiProblemResponse(429)
+  @ApiProblemResponse(503)
   async ready(): Promise<{ status: 'ok' }> {
     if (!(await this.database.isReachable())) {
       throw new ServiceUnavailableException({ code: 'DATABASE_UNAVAILABLE' });
