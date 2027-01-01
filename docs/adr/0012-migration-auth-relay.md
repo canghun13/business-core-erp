@@ -17,6 +17,8 @@ Prisma 7.10.1의 CLI는 접속 문자열을 `--datasource` 명령 인자로 sche
 - 주소, DB 이름, 계정 접두어는 `sops exec-env`로 주입한 `erp_dev`의 접속 값에서 얻는다.
 - 허용 명령은 `migrate status`, `migrate deploy`, `migrate resolve`, `db execute --file`뿐이다.
 - 한 실행에 인증하는 연결은 schema engine이 실제로 쓰는 수까지다. `migrate` 명령은 2개(순차), `db execute`는 1개다. 넘는 접속은 거부하고 실행을 실패로 알린다.
+- root 인증값을 DB에 보내기 전에, 접속한 소켓의 소유 프로세스가 실행기가 띄운 Prisma CLI의 자손인지 OS에 확인한다([migrate.peer.mjs](../../scripts/migrate.peer.mjs): Linux는 `/proc`, Windows는 `Get-NetTCPConnection`). 확인할 수 없으면 거부한다.
+- 접속 문자열에 `prefer_socket=false`를 넣는다. 없으면 Windows가 아닌 engine은 접속 후 `@@socket`의 로컬 Unix 소켓으로 다시 접속해 중계를 벗어난다.
 - 인증하지 않은 접속은 동시에 8개, 30초까지만 둔다.
 - engine에 넘기는 환경에서 접속값과 `PRISMA_*`, `NODE_OPTIONS`를 뺀다.
 
@@ -27,7 +29,8 @@ Node 표준 모듈만 쓰며 새 의존성·서비스·비용이 없다. SQL을 
 - `migrate deploy`만 쓰는 규칙, root 미저장, root 미노출 규칙을 바꾸지 않는다.
 - MySQL 접속 핸드셰이크를 직접 다루는 코드가 생긴다. Prisma나 DB의 인증 방식이 바뀌면 실패하며, 시험([migrate.test.mjs](../../scripts/migrate.test.mjs))으로 확인한다.
 - schema engine과 중계 사이는 루프백 평문이다. 그 구간을 보려면 관리자 권한이 필요하다.
-- 실행 중에는 일회용 비밀번호가 명령 인자에 보인다. 이를 읽은 프로세스(Linux 기본값에서는 다른 사용자도)가 engine이 연결을 다 쓰기 전에 접속하면 root 세션을 얻는다. 이때 engine의 접속이 거부되어 실행이 실패하고 중계가 닫히며 그 세션도 끊기지만, **그 사이에 한 일은 되돌리지 못한다.** 실행이 끝나면 값은 쓸모가 없다.
+- 실행 중에는 일회용 비밀번호가 명령 인자에 보인다. 그러나 Prisma의 자손이 아닌 프로세스의 접속은 비밀번호가 맞아도 거부하므로, 값을 읽는 것만으로는 root 세션을 얻지 못한다. engine에 코드를 주입하거나 실행기의 파일·메모리를 바꿀 수 있는 같은 사용자·관리자는 막지 못한다. Prisma CLI가 그런 권한으로 바꿔치기된 경우도 같다.
+- 접속마다 프로세스를 확인한다. Windows에서는 PowerShell 실행에 연결당 약 2초가 더 걸린다. Linux와 Windows가 아닌 OS에서는 실행할 수 없다.
 - 연결 수는 Prisma 7.10.1에서 잰 값이다. Prisma를 바꾸면 시험이 먼저 확인한다. engine이 더 적게 쓰게 바뀌면 남는 자리가 생기므로 시험은 같은 수인지 본다.
 - 같은 사용자의 악성 프로세스가 실행기의 메모리나 키 입력을 읽는 것은 막지 못한다.
 - Prisma가 수정되면 중계를 없애고 이 ADR을 대체한다.

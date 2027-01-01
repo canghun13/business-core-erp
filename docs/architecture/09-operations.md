@@ -608,7 +608,7 @@ sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- execute --file <SQL 
 - `status`, `deploy`, `resolve`에는 `--schema <파일>`을 붙일 수 있다.
 - **종료 코드만 보지 않는다.** `deploy` 뒤에는 `status`를 다시 실행해 적용 상태를 확인한다.
 - 실패하면 다시 실행하기 전에 `status`와 테이블 목록을 확인한다. TiDB DDL은 묶어서 롤백되지 않는다. SQL로 남은 변경을 정리한 뒤 `resolve --rolled-back`하거나, 나머지를 적용한 뒤 `resolve --applied`한다([Prisma 문서](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing)).
-- "허용한 연결 수를 넘는 접속" 메시지가 나오면 명령이 성공했더라도 중단한다. 다른 프로세스가 접속했을 수 있으므로 root 비밀번호를 재설정하고 DB의 변경을 확인한다.
+- "Prisma가 아닌 프로세스의 접속" 또는 "허용한 연결 수를 넘는 접속" 메시지가 나오면 명령이 성공했더라도 중단한다. 다른 프로세스가 접속을 시도했을 수 있다. 첫 메시지만 반복되고 다른 징후가 없으면 프로세스 확인 자체가 실패한 것일 수 있다(Windows는 `Get-NetTCPConnection`, Linux는 `/proc`). 원인을 확인하기 전에는 root 비밀번호를 재설정하고 DB의 변경을 확인한다.
 - 실행 중 Ctrl+C로 중단하면 engine과 중계가 끝나고, 적용 중이던 마이그레이션은 실패 상태로 남는다. Windows에서는 "일괄 작업을 끝내시겠습니까 (Y/N)?"가 남을 수 있다. Y로 답하고, 입력이 이상하면 터미널 창을 닫는다.
 
 **실행 순서**

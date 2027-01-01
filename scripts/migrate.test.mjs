@@ -22,6 +22,7 @@ import {
   runMigration,
   startRelay,
 } from './migrate.mjs';
+import { familyOf, ownedBy, socketInode } from './migrate.peer.mjs';
 
 const ROOT_PASSWORD = `R00t p@ss:'"\\한글-${randomBytes(6).toString('hex')}`;
 const DEV_PASSWORD = `dev-${randomBytes(6).toString('hex')}`;
@@ -203,6 +204,22 @@ describe('입력과 명령', () => {
   );
 });
 
+test('프로세스 계보와 소켓 표 해석', () => {
+  const parents = [
+    [20, 10],
+    [30, 20],
+    [40, 1],
+  ];
+  assert.deepEqual([...familyOf(10, parents)], [10, 20, 30]);
+  const table = [
+    '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+    '   0: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1000 0 111 1',
+    '   1: 0100007F:C350 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000 0 222 1',
+  ].join('\n');
+  assert.equal(socketInode(table, 50000, 8080), '222');
+  assert.equal(socketInode(table, 50001, 8080), undefined);
+});
+
 describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () => {
   let work, key, cert;
 
@@ -317,6 +334,8 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
       env: { ...process.env, DATABASE_URL: url('localhost', server.port) },
       ca: cert,
       stdio: 'pipe',
+      // 멈추면 자식을 끝내 시험이 실패로 끝나게 한다.
+      signal: AbortSignal.timeout(60_000),
       ...extra,
     });
   };
@@ -342,6 +361,7 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
 
       // engine의 인자를 실제로 읽었는지 확인한 뒤, 비밀번호가 없는지 본다.
       assert.match(lines, /--datasource.*mysql:\/\/relay:[0-9a-f]{48}@127\.0\.0\.1/);
+      assert.match(lines, /--datasource.*prefer_socket=false/);
       for (const secret of [ROOT_PASSWORD, encodeURIComponent(ROOT_PASSWORD), DEV_PASSWORD]) {
         assert.ok(!lines.includes(secret), '명령줄에 비밀번호');
         assert.ok(!result.output.includes(secret), '출력에 비밀번호');
@@ -367,6 +387,58 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
       }
     } finally {
       await server.close();
+    }
+  });
+
+  test('서버가 로컬 소켓 경로를 알려도 engine은 중계만 쓴다', async () => {
+    const local =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\erp-migrate-${randomBytes(6).toString('hex')}`
+        : path.join(work, 'decoy.sock');
+    let decoyConnections = 0;
+    const decoy = net.createServer((socket) => {
+      decoyConnections += 1;
+      socket.destroy();
+    });
+    await new Promise((resolve) => decoy.listen(local, resolve));
+    const db = migrationDb();
+    db.socket = local;
+    const server = await fakeServer({ key, cert, respond: db.respond });
+    try {
+      const result = await run(server);
+      assert.equal(result.code, 0, result.output);
+      assert.match(result.output, /Script executed successfully/);
+      assert.equal(decoyConnections, 0);
+    } finally {
+      await server.close();
+      await new Promise((resolve) => decoy.close(resolve));
+    }
+  });
+
+  test('Prisma의 자손이 아닌 프로세스는 일회용 비밀번호를 알아도 거부한다', async () => {
+    // 아무것도 접속하지 않는 다른 프로세스를 실행기의 자식으로 본다.
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+    const server = await fakeServer({ key, cert });
+    try {
+      await withRelay(
+        server,
+        { ca: cert, verifyPeer: (peer, own) => ownedBy(other.pid, peer, own) },
+        async (relay) => {
+          await assert.rejects(connect(relay), /relay/);
+          assert.equal(relay.rejected, true);
+          assert.equal(relay.connections, 0);
+          assert.equal(server.log.authBytes, 0);
+        },
+      );
+      // 같은 확인이 접속한 프로세스 자신에는 참이어야 한다.
+      const again = await fakeServer({ key, cert });
+      await withRelay(
+        again,
+        { ca: cert, verifyPeer: (peer, own) => ownedBy(process.pid, peer, own) },
+        async (relay) => await (await connect(relay)).end(),
+      );
+    } finally {
+      other.kill();
     }
   });
 
@@ -448,7 +520,8 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
   });
 
   test('먼저 접속한 프로세스가 있으면 실행이 실패하고 그 세션도 끊는다', async () => {
-    let intruder, closed;
+    let intruder;
+    let closed = false;
     const server = await fakeServer({ key, cert, respond: migrationDb().respond });
     // engine보다 먼저 접속하려면 포트와 일회용 비밀번호를 명령줄에서 읽어야 한다.
     // 실행 순서를 고정하려고 중계를 직접 만들어 같은 상황을 만든다.
@@ -461,7 +534,7 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
     });
     try {
       intruder = await connect(relay);
-      closed = new Promise((resolve) => intruder.once('error', resolve));
+      intruder.on('error', () => (closed = true));
       await (await connect(relay)).end();
       await assert.rejects(connect(relay), /relay/);
       assert.equal(relay.rejected, true);
@@ -469,7 +542,7 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
       await relay.close();
       await server.close();
     }
-    await closed;
+    await until(() => closed, '먼저 접속한 세션이 남았다');
     assert.equal(intruder.isValid(), false);
   });
 
@@ -544,8 +617,9 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
       runner,
       `import fs from 'node:fs';
 import { runMigration } from ${JSON.stringify(new URL('./migrate.mjs', import.meta.url).href)};
-await runMigration({ argv: ['deploy', '--schema', process.argv[2]], password: process.env.PW,
-  ca: fs.readFileSync(process.argv[3]), stdio: 'ignore' });
+const result = await runMigration({ argv: ['deploy', '--schema', process.argv[2]],
+  password: process.env.PW, ca: fs.readFileSync(process.argv[3]), stdio: 'pipe' });
+console.log(result.code, result.relayErrors, result.output);
 `,
     );
     // 이 실행의 engine만 고를 수 있게 DB 이름을 새로 만든다.
@@ -561,10 +635,24 @@ await runMigration({ argv: ['deploy', '--schema', process.argv[2]], password: pr
         PW: ROOT_PASSWORD,
         DATABASE_URL: url('localhost', server.port).replace(/test$/, marker),
       },
-      stdio: 'ignore',
+      stdio: 'pipe',
     });
+    let runnerOutput = '';
+    child.stdout.on('data', (chunk) => (runnerOutput += chunk));
+    child.stderr.on('data', (chunk) => (runnerOutput += chunk));
+    const exited = new Promise((resolve) => child.once('close', resolve));
+    let deadline;
     try {
-      await stalled;
+      await Promise.race([
+        stalled,
+        exited.then(() => assert.fail(`engine이 SQL에 닿기 전에 끝났다: ${runnerOutput}`)),
+        new Promise((_, reject) => {
+          deadline = setTimeout(
+            () => reject(new Error(`SQL에 닿지 않았다: ${runnerOutput}`)),
+            60_000,
+          );
+        }),
+      ]);
       assert.ok(engines().length > 0, 'engine 실행 확인');
       child.kill('SIGKILL');
       await until(
@@ -576,6 +664,7 @@ await runMigration({ argv: ['deploy', '--schema', process.argv[2]], password: pr
         'DB 연결이 남아 있다',
       );
     } finally {
+      clearTimeout(deadline);
       child.kill('SIGKILL');
       await server.close();
     }

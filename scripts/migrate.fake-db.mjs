@@ -278,7 +278,8 @@ export async function fakeServer({
  * failOn을 담은 문장은 오류로 답한다.
  */
 export function migrationDb() {
-  const db = { tables: new Set(), history: [], failOn: undefined };
+  // socket은 실제 서버의 @@socket 값이다. 기본은 NULL.
+  const db = { tables: new Set(), history: [], failOn: undefined, socket: null };
   const one = (name, type, value) => ({ columns: [[name, type]], rows: [[value]] });
   const FIELDS = [
     ['id', STRING],
@@ -298,7 +299,7 @@ export function migrationDb() {
           ['@@max_allowed_packet', INTEGER],
           ['@@wait_timeout', INTEGER],
         ],
-        rows: [[null, 67108864, 28800]],
+        rows: [[db.socket, 67108864, 28800]],
       };
     }
     if (sql.includes('@@GLOBAL.version')) {

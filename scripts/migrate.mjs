@@ -13,6 +13,8 @@ import path from 'node:path';
 import tls from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { ownedBy } from './migrate.peer.mjs';
+
 const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
 const PRISMA_CLI = fileURLToPath(new URL('../node_modules/prisma/build/index.js', import.meta.url));
 
@@ -33,6 +35,8 @@ const CLIENT = {
 const PLUGIN = 'mysql_native_password';
 const TIMEOUT_MS = 30_000;
 const MAX_SOCKETS = 8;
+// 자식이 끝나거나 종료를 요청받은 뒤 기다리는 한도.
+const GRACE_MS = 5_000;
 // schema engine(Prisma 7.10.1)이 명령 하나에 순서대로 여는 연결 수. 시험이 실제 값과 맞춰 본다.
 const CONNECTIONS = { migrate: 2, db: 1 };
 
@@ -208,7 +212,8 @@ function responsePacket(sequence, response, user, auth) {
 // ---- 중계 ----
 
 /** 클라이언트 하나를 인증하고 DB로 잇는다. */
-async function bridge(client, sockets, { upstream, ca, user, password, local, state }) {
+async function bridge(client, sockets, options) {
+  const { upstream, ca, user, password, local, state, verifyPeer } = options;
   const server = net.connect({ host: upstream.host, port: upstream.port });
   sockets.add(server);
   server.on('error', () => client.destroy());
@@ -246,14 +251,18 @@ async function bridge(client, sockets, { upstream, ca, user, password, local, st
     server.destroy();
     return;
   }
-  // 일회용 비밀번호는 명령 인자에 보이므로 읽은 사람이 접속할 수 있다. engine이 쓰는 수만큼만 받는다.
-  // 남이 하나라도 먼저 쓰면 engine의 마지막 연결이 거부되어 실행자가 알 수 있다.
-  if (state.used >= state.limit) {
+  // 일회용 비밀번호는 명령 인자에 보이므로 읽은 사람이 접속할 수 있다. 접속한 프로세스를 확인하고,
+  // engine이 쓰는 수만큼만 받는다. 둘 다 DB에 root 인증값을 보내기 전에 한다.
+  const refuse = (reason) => {
     client.end(errorPacket(message.sequence + 1, 'Access denied (relay)'));
     server.destroy();
     state.rejected = true;
-    fail('허용한 연결 수를 넘는 접속이 있어 거부했습니다.');
+    fail(reason);
+  };
+  if (verifyPeer && !(await verifyPeer(client.remotePort, client.localPort))) {
+    refuse('Prisma가 아닌 프로세스의 접속이거나 확인할 수 없어 거부했습니다.');
   }
+  if (state.used >= state.limit) refuse('허용한 연결 수를 넘는 접속이 있어 거부했습니다.');
   state.used += 1;
   client.setTimeout(0);
   const clientSequence = message.sequence + 1;
@@ -308,7 +317,7 @@ async function bridge(client, sockets, { upstream, ca, user, password, local, st
   secure.pipe(client);
 }
 
-export async function startRelay({ upstream, user, password, ca, limit = 1 }) {
+export async function startRelay({ upstream, user, password, ca, limit = 1, verifyPeer }) {
   const local = { user: 'relay', password: randomBytes(24).toString('hex') };
   const sockets = new Set();
   const errors = [];
@@ -316,7 +325,8 @@ export async function startRelay({ upstream, user, password, ca, limit = 1 }) {
   const listener = net.createServer((client) => {
     sockets.add(client);
     client.on('error', () => {});
-    bridge(client, sockets, { upstream, ca, user, password, local, state }).catch((error) => {
+    const options = { upstream, ca, user, password, local, state, verifyPeer };
+    bridge(client, sockets, options).catch((error) => {
       errors.push(
         error instanceof MigrateError ? error.message : `DB 접속 오류: ${error.code ?? 'unknown'}`,
       );
@@ -425,23 +435,41 @@ export function childEnv(env, url) {
   };
 }
 
-export async function runMigration({ argv, password, env = process.env, ca, stdio = 'inherit' }) {
+export async function runMigration(options) {
+  const { argv, password, env = process.env, ca, stdio = 'inherit', signal } = options;
   const args = prismaArgs(argv);
   const target = migrationTarget(env.DATABASE_URL);
   if (!REAL_SERVER_APPROVED && target.host !== 'localhost' && !target.host.endsWith('.invalid')) {
     fail('실제 DB 실행은 승인 전입니다(ADR-0012). localhost와 .invalid만 받습니다.');
   }
   if (!password) fail('root 비밀번호가 비어 있습니다.');
+  let child;
   const relay = await startRelay({
     upstream: { host: target.host, port: target.port },
     user: target.user,
     password,
     ca,
     limit: CONNECTIONS[args[0]],
+    verifyPeer: (peerPort, relayPort) => ownedBy(child?.pid, peerPort, relayPort),
   });
+  let escalate;
+  // 종료를 요청받으면 자식에 전달하고, 끝나지 않으면 강제로 끝낸다.
+  const stop = () => {
+    child?.kill();
+    escalate ??= setTimeout(() => child?.kill('SIGKILL'), GRACE_MS);
+  };
+  // Ctrl+C는 콘솔이 자식에게도 보낸다. 두 번째부터는 자식이 끝나지 않는 것으로 보고 끝낸다.
+  let interrupted = false;
+  const interrupt = () => {
+    if (interrupted) stop();
+    interrupted = true;
+  };
+  const handlers = { SIGINT: interrupt, SIGTERM: stop, SIGHUP: stop };
   try {
-    const url = `mysql://${relay.local.user}:${relay.local.password}@127.0.0.1:${relay.port}/${target.database}?connect_timeout=30`;
-    const child = spawn(process.execPath, [PRISMA_CLI, ...args], {
+    // prefer_socket=false: Windows가 아니면 engine은 접속 후 @@socket의 로컬 Unix 소켓으로 다시
+    // 접속한다. 중계를 벗어나며, 값이 NULL이면 engine이 비정상 종료한다.
+    const url = `mysql://${relay.local.user}:${relay.local.password}@127.0.0.1:${relay.port}/${target.database}?connect_timeout=30&prefer_socket=false`;
+    child = spawn(process.execPath, [PRISMA_CLI, ...args], {
       cwd: API_DIR,
       env: childEnv(env, url),
       stdio,
@@ -450,17 +478,25 @@ export async function runMigration({ argv, password, env = process.env, ca, stdi
     let output = '';
     child.stdout?.on('data', (chunk) => (output += chunk));
     child.stderr?.on('data', (chunk) => (output += chunk));
-    const forward = () => child.kill();
-    process.once('SIGTERM', forward);
-    // Ctrl+C는 콘솔이 자식에게도 보낸다. 자식이 끝난 뒤 중계를 닫는다.
-    const ignore = () => {};
-    process.on('SIGINT', ignore);
+    for (const [name, handler] of Object.entries(handlers)) process.on(name, handler);
+    signal?.addEventListener('abort', stop);
+    if (signal?.aborted) stop();
+    const drained = new Promise((resolve) => child.once('close', resolve));
     const code = await new Promise((resolve) => {
       child.once('error', () => resolve(1));
-      child.once('close', (status) => resolve(status ?? 1));
+      child.once('exit', (status) => resolve(status ?? 1));
     });
-    process.off('SIGTERM', forward);
-    process.off('SIGINT', ignore);
+    // 중계를 먼저 닫는다. 남은 engine이 있으면 DB 연결이 끊겨 끝난다.
+    await relay.close();
+    // engine이 출력 통로를 쥔 채 남으면 close가 오지 않으므로 기다리는 시간에 한도를 둔다.
+    let drain;
+    await Promise.race([
+      drained,
+      new Promise((resolve) => (drain = setTimeout(resolve, GRACE_MS))),
+    ]);
+    clearTimeout(drain);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
     // 거부한 접속이 있으면 명령이 끝났어도 성공으로 알리지 않는다.
     return {
       code: relay.rejected ? code || 1 : code,
@@ -470,6 +506,9 @@ export async function runMigration({ argv, password, env = process.env, ca, stdi
       port: relay.port,
     };
   } finally {
+    clearTimeout(escalate);
+    signal?.removeEventListener('abort', stop);
+    for (const [name, handler] of Object.entries(handlers)) process.off(name, handler);
     await relay.close();
   }
 }
