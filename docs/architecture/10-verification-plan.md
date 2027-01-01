@@ -194,7 +194,7 @@ node -p "new URL(process.env.DATABASE_URL).username.split('.').pop()"
 
 **시험 파일:** 저장소 밖 폴더에 `schema.prisma`와 `migrations/`(`migration_lock.toml`의 `provider = "mysql"`, `<시각>_trial/migration.sql`)를 둔다. `migrate status`와 `migrate deploy`에 `--schema`로 이 스키마를 지정한다. 설정에 `migrations.path`가 없으므로 스키마 옆의 `migrations`를 쓴다(설치된 Prisma 7.10.1 코드로 확인, 미실행).
 
-아래 순서를 지키며, 1번 승인 전에는 테이블을 만들지 않는다.
+아래 순서를 지키며, 1번 승인 전에는 테이블을 만들지 않는다. **[U25](#2-2-미해결-사항)가 해결되기 전에는 이 절차를 실행하지 않는다.**
 
 1. **승인:** 만들고 삭제할 테이블(`test_item`, `test_balance`, `test_line`, `_prisma_migrations`)과 root 사용을 승인받는다. `_prisma_migrations` 삭제를 승인받지 못하면 `migrate deploy`를 실행하지 않는다.
 2. **사전 확인:** 테이블 목록을 기록한다. 위 네 테이블 중 하나라도 있으면 중단한다. 특히 `_prisma_migrations`가 있으면 실제 마이그레이션 이력이므로 시험하지 않는다.
@@ -685,6 +685,37 @@ Windows 11(PowerShell·CMD), Node 24.21.0, SOPS 3.13.3. **실제 DB와 실제 �
 
 **남은 확인:** 회사 PC의 `dev.env` 복호화·`test:db`·앱 기동과 root `apps/api/.env` 제거(U5), 노출 범위에 있던 root 비밀번호의 교체 여부(U23).
 
+### 2027-01-01, root 마이그레이션의 명령줄 노출 조사(U25)
+
+Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고 실제 root 비밀번호를 쓰지 않았다.** 비밀번호를 숨겨 입력받아 Prisma 자식 프로세스의 환경 변수로만 넘기는 도구를 임시로 만들어 확인했으나, 아래 원인으로 목표를 충족하지 못해 **도구와 테스트는 커밋하지 않고 제거했다.**
+
+**원인:** Prisma CLI는 `prisma.config.ts`의 접속 문자열을 `--datasource {"url": ...}` 인자로 schema engine에 넘긴다(설치된 `prisma/build/cli.js`로 확인). 접속값을 환경 변수로만 주입해도 engine의 명령줄에는 비밀번호가 올라간다.
+
+| 확인 | 결과 | 방법 |
+| --- | --- | --- |
+| schema engine의 명령줄 | **인코딩된 더미 비밀번호가 보임.** 부모 `node` 프로세스의 명령줄에는 없음 | Windows 프로세스 조회, 응답하지 않는 로컬 서버 |
+| 특수문자·한글 비밀번호 전달 | engine이 보낸 인증값이 원문과 일치 | 로컬 가짜 MySQL 서버. 이 확인만 인증서 검증을 끔 |
+| TLS를 지원하지 않는 서버, 자체 서명 인증서(`sslaccept=strict`) | 인증값 수신 0건. 자체 서명은 `P1011` | 로컬 가짜 MySQL 서버 |
+| 다른 전달 방법 | 찾지 못함. engine 도움말의 접속 옵션은 `--datasource`뿐이고, 실행 파일에서 `MYSQL_PWD`·`DATABASE_URL` 문자열을 찾지 못했다. 패키지의 `schema_engine_bg.wasm`은 CLI 코드에서 참조를 찾지 못했다 | 설치된 파일 확인 |
+
+**공식 자료(2027-01-01 조회, 문서 확인):**
+
+- [prisma/orm #30763](https://github.com/prisma/orm/issues/30763): 같은 문제가 7.10.1에 대해 보고됐고 열려 있다. 수정 PR, 수정 버전, 7.x 반영 계획을 찾지 못했다. Linux에서 다른 사용자가 `/proc/<pid>/cmdline`으로 읽을 수 있다는 것은 이 보고의 내용이며 여기서 실행해 확인하지 않았다.
+- [Prisma 7 설정 문서](https://www.prisma.io/docs/orm/v7/reference/prisma-config-reference): `datasource.url`은 필수이고 `adapter`·`engine` 옵션은 제거됐다. 노출을 막는 설정은 찾지 못했다.
+- [Prisma 8 지원 DB](https://www.prisma.io/docs/orm/supported-databases): MySQL은 Early Access이고 `db` 명령은 MySQL 8.4 미만 서버를 거부한다. TiDB 지원 언급은 찾지 못했다.
+
+**대안(모두 미검증, 채택하지 않음):**
+
+| 대안 | 장점 | 단점 | 정책 충돌 |
+| --- | --- | --- | --- |
+| A. GitHub Actions에서 수동 실행 | `migrate deploy` 유지, 어느 환경이든 같은 방법. 인자 노출이 일회용 runner 안에 머묾 | root를 GitHub secret에 잠시라도 저장. 공개 저장소의 로그 노출 위험. CI용 실행 수단 구현 필요 | [ADR-0010](../adr/0010-single-business-db-account.md): root를 GitHub에 저장하지 않음, 개발 PC에서 실행 |
+| B. TiDB SQL 편집기로 적용 후 `erp_dev`로 `migrate resolve --applied` | root가 명령줄에 오르지 않음 | 수동 적용의 누락·불일치 위험. `erp_dev`는 인자에 노출. DML 권한으로 `resolve`가 되는지, `_prisma_migrations`가 없을 때의 동작을 모름. [핫픽스 문서](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing)와 [`resolve` 문서](https://www.prisma.io/docs/cli/v7/migrate/resolve)의 설명이 다름 | [09](09-operations.md#7-배포와-마이그레이션): `migrate deploy`만 사용 |
+| C. 노출을 감수하고 개발 PC에서 실행 | `migrate deploy` 유지, 추가 구성 없음 | 프로세스 조회, 명령줄 감사 로그, 보안 프로그램에 남을 수 있음. 특정 PC로 한정하는 조건은 채택하지 않기로 함 | [09](09-operations.md#수동-마이그레이션): root를 명령행 인자에 남기지 않음 |
+| D. Node 로컬 인증 중계 | `deploy` 유지, root가 인자에 없음 | MySQL 인증·TLS 직접 구현, 실행 중 열린 로컬 포트, 중계용 인증서 필요 | 새 구성 요소라 ADR 필요 |
+| E. 수정 버전 대기 | 정책 변경과 새 위험 없음 | 일정이 없어 첫 마이그레이션이 막힐 수 있음 | 없음 |
+
+**결정:** U25는 **미해결**로 둔다. 인증정보 관리 정책과 ADR-0010은 바꾸지 않는다. **U25가 해결될 때까지 U6의 시험 테이블 마이그레이션을 포함한 실제 마이그레이션을 보류한다.** DB 스키마를 바꾸지 않는 검증(U5의 회사 PC·Linux, U9·U10·U14·U15 등)은 이 항목과 무관하게 진행할 수 있다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -694,7 +725,7 @@ Windows 11(PowerShell·CMD), Node 24.21.0, SOPS 3.13.3. **실제 DB와 실제 �
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 서버가 비TLS 접속을 계정 단위로 막는지, 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | 일부 미확인 |
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 일부 확인. 집 PC에서만 암호화 파일 주입·DB 테스트·앱 기동을 확인했다([기록](#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)). 환경 변수 우선순위는 Windows에서 더미 값으로 확인했다([기록](#2027-01-01-주입한-환경-변수와-env의-우선순위u5)). 회사 PC(root `.env` 제거 포함)와 Linux는 미검증 |
-| U6 | TiDB 트랜잭션·동시성 미검증. 시험 테이블이 없다 | 잠금·동시성 설계를 확인하지 못했다 | 미해결. 시험 테이블의 root 생성·삭제를 승인받아 [절차](#보류-검증의-실행-절차-미실행)를 실행한다 |
+| U6 | TiDB 트랜잭션·동시성 미검증. 시험 테이블이 없다 | 잠금·동시성 설계를 확인하지 못했다 | 미해결. **U25 해결 전까지 보류.** 이후 시험 테이블의 root 생성·삭제를 승인받아 [절차](#보류-검증의-실행-절차-미실행)를 실행한다 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | — | **종료(2027-01-01).** 계정 통합으로 `erp_migrate`를 쓰지 않는다. 검증에 성공해 해결한 것이 아니다([기록](#2027-01-01-erp_migrate-검증-시도u7)) |
 | U8 | 의존성 취약점 18건(운영 0, 높음 0). [적용 기록](#2026-12-31-의존성-override-적용u8) | 남은 것은 Jest 계열 개발 도구에 한정된다 | 일부 해결. Jest 계열은 상위 패키지 수정 대기. Linux·CI·Docker 확인 필요 |
 | U9 | Render에서 클라이언트 IP를 안전하게 판별할 방법 | **확인됨:** 서로 다른 네트워크가 분 30회를 함께 쓴다(2026-12-31). 전달 구조는 한 번 관찰했고 Render의 보증은 없다 | 미해결. [권장 방안](09-operations.md#프록시-주소와-전달-헤더-검증)의 Render 답변, ADR·승인, 배포 후 위조 방어 검증이 필요하다. 로그인 구현·공개 전 해결(V6) |
@@ -713,7 +744,7 @@ Windows 11(PowerShell·CMD), Node 24.21.0, SOPS 3.13.3. **실제 DB와 실제 �
 | U22 | CORS 정책과 preflight | 허용 메서드·헤더 고정과 차단을 운영에서 확인했다(2026-12-31, Chromium). preflight에 보안 헤더가 없는 것은 본문 없는 204라 그대로 둔다 | **해결**. 계약이 늘면 허용 목록을 고침 |
 | U23 | 공개 서비스의 환경 변수에 있던 root 비밀번호 | 유출 정황은 확인한 바 없다. 교체하면 root를 쓰는 곳(회사 PC의 `.env`)을 함께 정리해야 한다 | 사용자 판단 필요 |
 | U24 | 쓰지 않는 `erp_app`·`erp_migrate` 계정이 DB에 남음 | 비밀번호는 저장돼 있지 않지만 권한은 그대로다 | 삭제·잠금 여부는 별도 승인 |
-| U25 | root 수동 마이그레이션의 비밀번호 입력 방법 | 첫 마이그레이션 전에 정해야 한다 | 미정 |
+| U25 | root 수동 마이그레이션의 실행 방식. Prisma 7.10.1이 접속 문자열을 명령 인자로 넘긴다 | 실제 마이그레이션(U6 포함)을 실행할 수 없다 | **미해결**([조사 기록](#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)). 첫 마이그레이션이 필요해지면 대안과 상위 수정 상태를 다시 확인한다 |
 
 ## 3. 검사 구분
 
