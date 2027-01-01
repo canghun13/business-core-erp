@@ -399,7 +399,7 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 
 ### 논리 백업 권장안 (미확정)
 
-**아래는 승인 전의 권장안이며 실행해 본 적이 없다.** 비교 근거는 [10](10-verification-plan.md#2027-01-01-백업-도구와-보관-정책-검토u1)에 있다. 승인되면 위의 "컨테이너로 실행"을 이 방식으로 바꾼다.
+**아래는 승인 전의 권장안이며, 도구 확보와 `--version`·`--help` 실행 외에는 실행해 본 적이 없다.** 비교 근거는 [10](10-verification-plan.md#2027-01-01-백업-도구와-보관-정책-검토u1)에 있다. 승인되면 위의 "컨테이너로 실행"을 이 방식으로 바꾼다.
 
 | 구분 | 역할 | 한계 |
 | --- | --- | --- |
@@ -411,7 +411,7 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 **실행**
 
 1. `sops exec-env`로 `DATABASE_URL`을 주입한 Node 실행 스크립트(승인 후 작성)가 `mysqldump`를 띄운다. 비밀번호는 **자식 프로세스의 `MYSQL_PWD`**로만 넘기고, 자식 환경에서 `DATABASE_URL`은 지운다(`age`에는 둘 다 넘기지 않는다). 명령 인자와 옵션 파일에 쓰지 않는다. 호스트와 계정 이름은 명령 인자에 보인다.
-2. 옵션: `--ssl-mode=VERIFY_IDENTITY --ssl-ca=<CA 파일> --single-transaction --no-tablespaces --skip-lock-tables --skip-triggers --set-gtid-purged=OFF`, 대상은 논리 DB 하나. `--force`는 쓰지 않는다.
+2. 옵션: `--no-defaults --no-login-paths`(맨 앞, 사용자의 옵션·login path 파일을 읽지 않는다) `--ssl-mode=VERIFY_IDENTITY --ssl-ca=<CA 파일> --single-transaction --no-tablespaces --skip-lock-tables --skip-triggers --set-gtid-purged=OFF --column-statistics=0`, 대상은 논리 DB 하나. `--force`는 쓰지 않는다. `--column-statistics`는 기본값이 `TRUE`이고 TiDB에서 실패할 수 있어 끈다(TiDB 접속으로는 확인하지 않음).
 3. 출력은 파일로 쓰지 않고 **Node 스크립트가 `age`의 표준 입력으로 바로 잇는다**(두 PC의 공개키). 셸의 파이프나 `>`를 거치지 않는다. 지나가는 평문의 SHA-256과 끝부분을 스크립트가 계산한다.
 4. `age`는 `<이름>.age.partial`에 쓴다. **두 프로세스의 종료 코드 0, 파이프 오류 없음, 마지막 줄 `-- Dump completed`**일 때만 최종 이름으로 바꾸고, 아니면 지운다. 덤프가 실패해도 `age`는 0으로 끝나므로 `age`의 결과만 보지 않는다. 같은 이름의 백업은 덮어쓰지 않고, 남은 `.partial`은 백업으로 취급하지 않는다.
 5. 이어서 복호화 결과의 SHA-256을 대조하고, 테이블별 `CREATE TABLE`과 행 수(쓰기를 멈춘 상태에서 센 값)를 확인한다.
@@ -421,16 +421,62 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 
 #### mysqldump 받는 법
 
-로그인 없이 `https://dev.mysql.com/get/Downloads/MySQL-8.4/<파일>`에서 받는다. **받기·압축 해제·실행은 아직 승인하지 않았다.** 아래 버전은 2027-01-01 확인값이다.
+로그인 없이 `https://cdn.mysql.com/Downloads/MySQL-8.4/<파일>`에서 받는다. 2027-01-01에 **Windows에서 받기·서명 검증·압축 해제·`--version`·`--help` 실행을 확인했다**([기록](10-verification-plan.md#2027-01-01-mysqldump-확보와-실행-확인u1)). Linux 절차는 실행하지 않았다.
 
-받은 파일은 풀기 전에 [GPG 서명](https://dev.mysql.com/doc/refman/8.4/en/checking-gpg-signature.html)을 확인한다. 다운로드 페이지에서 `<파일>.asc`와 MySQL 공개키를 받아 `gpg --verify <파일>.asc <파일>`을 실행하고, 서명 키의 지문이 `BCA4 3417 C3B4 85DD 128E  C6D4 B7B3 B788 A8D3 785C`인지 본다. MD5 대조는 손상 확인용이며 서명을 대신하지 않는다. `gpg`는 Git for Windows와 Linux에 있는 것을 쓰고, 개인 키링을 바꾸지 않게 임시 `--homedir`을 지정한다.
+| OS | 파일 | 받는 크기 | 다운로드 페이지의 MD5 | 꺼내 쓰는 파일 |
+| --- | --- | --- | --- | --- |
+| Windows x64 | `mysql-8.4.13.1-winx64.zip` | 약 268MB | `d05e97a33b1bb0f49d88f09447bc3f9c` | `bin/mysqldump.exe`, `bin/libssl-3-x64.dll`, `bin/libcrypto-3-x64.dll`(합 약 15MB) |
+| Linux x86_64 (glibc 2.28 이상) | `mysql-8.4.13.1-linux-glibc2.28-x86_64-minimal.tar.xz` | 약 76MB | `3cddbb125559af4e109c3203cc9e549c` | `bin/mysqldump`, `lib/private`의 `libssl.so.3`·`libcrypto.so.3`(폴더 구조 유지) |
 
-| OS | 파일 | 받는 크기 | 꺼내 쓰는 파일 |
-| --- | --- | --- | --- |
-| Windows x64 | `mysql-8.4.13.1-winx64.zip` | 약 268MB | `bin/mysqldump.exe`, `bin/libssl-3-x64.dll`, `bin/libcrypto-3-x64.dll`(합 약 15MB) |
-| Linux x86_64 (glibc 2.28 이상) | `mysql-8.4.13.1-linux-glibc2.28-x86_64-minimal.tar.xz` | 약 76MB | `bin/mysqldump`, `lib/private`의 `libssl.so.3`·`libcrypto.so.3`(폴더 구조 유지) |
+**1. 받기와 검증.** 빈 임시 폴더에서 실행한다. Windows는 Git Bash, Linux는 셸을 쓴다. Linux는 `F`만 바꾼다.
 
-- Windows는 Microsoft Visual C++ 런타임(`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`)이 있어야 한다. 없으면 설치가 필요하다.
+```bash
+F=mysql-8.4.13.1-winx64.zip
+curl -fO "https://cdn.mysql.com/Downloads/MySQL-8.4/$F"
+curl -fO "https://cdn.mysql.com/Downloads/MySQL-8.4/$F.asc"
+curl -f -o mysql-key.asc https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
+mkdir gnupg
+gpg --homedir "$PWD/gnupg" --import mysql-key.asc
+gpg --homedir "$PWD/gnupg" --fingerprint
+gpg --homedir "$PWD/gnupg" --status-fd 1 --verify "$F.asc" "$F"
+md5sum "$F"
+```
+
+- 키 지문이 [MySQL 문서](https://dev.mysql.com/doc/refman/8.4/en/checking-gpg-signature.html)의 `BCA4 3417 C3B4 85DD 128E  C6D4 B7B3 B788 A8D3 785C`와 같고 결과에 `GOODSIG`가 있어야 한다. `EXPKEYSIG`, `BADSIG`, `REVKEYSIG`, `ERRSIG`면 풀지 않는다. `gpg`의 종료 코드는 만료된 키에도 0이므로 상태 줄을 본다. MD5 대조는 서명을 대신하지 않는다.
+- `RPM-GPG-KEY-mysql-2023` 파일은 2025-10-22에 만료된 사본이라 쓰지 않는다. 지금 키의 만료일은 2027-10-23이며, 그 뒤에는 공식 사이트에서 갱신된 키를 다시 받는다.
+- `gpg`는 Git for Windows와 Linux에 있는 것을 쓰고 임시 `--homedir`로 개인 키링을 바꾸지 않는다.
+
+**2. 필요한 파일만 꺼내기.** Windows는 저장소 루트의 PowerShell에서 실행한다. `$zip`에는 받은 파일의 위치를 넣는다.
+
+```powershell
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$dest = Join-Path (Resolve-Path ..).Path 'erp-tools\mysql-8.4\bin'
+New-Item -ItemType Directory -Force $dest | Out-Null
+$z = [IO.Compression.ZipFile]::OpenRead($zip)
+foreach ($n in 'mysqldump.exe', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll') {
+  $e = $z.GetEntry("mysql-8.4.13.1-winx64/bin/$n")
+  [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $dest $n))
+}
+$z.Dispose()
+```
+
+Linux(실행하지 않음)는 저장소 루트에서 `$F`에 받은 파일의 위치를 넣는다.
+
+```bash
+T=mysql-8.4.13.1-linux-glibc2.28-x86_64-minimal
+mkdir -p ../erp-tools/mysql-8.4
+tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
+  "$T/bin/mysqldump" "$T/lib/private/libssl.so.3" "$T/lib/private/libcrypto.so.3"
+```
+
+**3. 실행 확인과 정리.** 확인한 뒤 압축 파일, 서명, 키, 임시 `gnupg` 폴더를 지운다.
+
+```text
+..\erp-tools\mysql-8.4\bin\mysqldump.exe --no-defaults --no-login-paths --version   (CMD·PowerShell)
+../erp-tools/mysql-8.4/bin/mysqldump --no-defaults --no-login-paths --version        (Linux)
+```
+
+- Windows는 Microsoft Visual C++ 런타임(`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`)이 있어야 한다. 없으면 설치가 필요하다(별도 승인). 14.44.35211이 설치된 PC에서 실행됐고 최소 버전은 확인하지 못했다.
 - 저장소 **옆** 폴더(예: `../erp-tools/`)에 두고 실행 스크립트가 상대 경로나 환경 변수로 찾는다. 절대 경로를 적지 않고, 바이너리를 저장소에 커밋하지 않는다.
 - **CA:** `--ssl-ca`에는 Node의 내장 루트 인증서(`tls.rootCertificates`, ISRG Root X1 포함)를 실행할 때 임시 PEM 파일로 써서 넘긴다. 공개 값이라 비밀이 아니며 별도 다운로드가 필요 없다. 실패하면 [ISRG Root X1](https://letsencrypt.org/certs/isrgrootx1.pem)을 받는다.
 
