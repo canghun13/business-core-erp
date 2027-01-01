@@ -914,6 +914,27 @@ Windows 11, age 1.4.0, Windows PowerShell 5.1. **DB에 접속하지 않았고** 
 
 **판단:** 암호화·무결성 절차만 확인했다. 백업 생성과 복원은 확인하지 못해 **U1은 미해결**이다. 데이터를 바꾸는 마이그레이션의 조건(DB 안에 원래 값 보존)은 그대로 적용한다.
 
+### 2027-01-01, DB TLS 강제와 계정 설정(U4)
+
+Windows 11, mariadb 드라이버. `erp-secrets`의 `dev.env`를 `sops exec-env`로 주입해 **업무 계정 `erp_dev`로 `SHOW CREATE USER CURRENT_USER()` 한 번만** TLS로 조회했다. root를 쓰지 않았고 데이터·스키마·계정·권한을 바꾸지 않았다. 출력은 따옴표 안의 값(해시)을 지운 뒤의 `REQUIRE` 절과 설정의 참·거짓뿐이며, 임시 스크립트는 지웠다.
+
+| 확인 | 결과 | 근거 |
+| --- | --- | --- |
+| `erp_dev`의 계정별 TLS 요구 | **`REQUIRE NONE`** | 이번 조회 |
+| `dev.env`의 `DATABASE_SSL` | `true`. URL에 쿼리 매개변수 없음 | 이번 조회 |
+| 서버의 비TLS 차단 | `require_secure_transport=1`, 비암호화 접속 시도가 거부됨 | 기존 [기록](#2026-12-30-tidb-연결tls권한-읽기-전용)(root, Prisma CLI). 다시 시험하지 않았다 |
+| Starter 공개 엔드포인트의 비TLS 접속 | 금지된다. 끄는 방법은 안내되지 않는다 | [문서](https://docs.pingcap.com/tidbcloud/secure-connections-to-serverless-clusters/) |
+| 앱의 인증서·호스트 이름 검증 | 다른 CA와 이름 불일치를 거부. TLS 1.3 | 기존 기록 |
+| Prisma CLI의 검증 | `DATABASE_SSL=true`면 `sslaccept=strict` | 기존 기록과 [prisma-config.spec.ts](../../apps/api/test/prisma-config.spec.ts) |
+
+**판단**
+
+- 지금의 TiDB에서는 계정 설정과 관계없이 서버가 비TLS 접속을 막는다(문서와 기존 관찰). 계정에 `REQUIRE SSL`을 더하는 것은 이중 방어이며, root의 `ALTER USER`가 필요해 **별도 승인 사항**이다. 하지 않았다.
+- `REQUIRE`는 서버의 접속 수락 조건이고 클라이언트의 인증서 검증을 강제하지 않는다. 인증서 검증은 앱·CLI 설정(`DATABASE_SSL=true`)에 달려 있다.
+- 환경 의존: TLS 설정은 값 `true` 하나에 달려 있다. Render는 [render.yaml](../../render.yaml), 개발 PC는 `dev.env`에 있다. TLS를 끄는 MySQL도 지원하는 현재 동작은 바꾸지 않았다.
+- MySQL 이전: 새 서버의 `require_secure_transport`는 기본값에 기대지 않고 켠다([09](09-operations.md#계정과-권한)).
+- 테이블 단위 권한: TiDB는 테이블 단위 `GRANT`를 지원한다([문서](https://docs.pingcap.com/tidb/stable/privilege-management/)). 원장 권한을 좁히려면 DB 단위 `GRANT`를 테이블별 `GRANT`로 바꿔야 할 것으로 **추정**한다. 업무 테이블이 생긴 뒤 확인한다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -921,7 +942,7 @@ Windows 11, age 1.4.0, Windows PowerShell 5.1. **DB에 접속하지 않았고** 
 | U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. 덤프 도구·실행, 복원 대상 결정이 남음 |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
-| U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 서버가 비TLS 접속을 계정 단위로 막는지, 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | 일부 미확인 |
+| U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 일부 확인. 집 PC에서만 암호화 파일 주입·DB 테스트·앱 기동을 확인했다([기록](#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)). 환경 변수 우선순위는 Windows에서 더미 값으로 확인했다([기록](#2027-01-01-주입한-환경-변수와-env의-우선순위u5)). 회사 PC(root `.env` 제거 포함)와 Linux는 미검증 |
 | U6 | TiDB 트랜잭션·동시성 미검증. 시험 테이블이 없다 | 잠금·동시성 설계를 확인하지 못했다 | 미해결. **U25 해결 전까지 보류.** 이후 시험 테이블의 root 생성·삭제를 승인받아 [절차](#보류-검증의-실행-절차-미실행)를 실행한다 |
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | — | **종료(2027-01-01).** 계정 통합으로 `erp_migrate`를 쓰지 않는다. 검증에 성공해 해결한 것이 아니다([기록](#2027-01-01-erp_migrate-검증-시도u7)) |

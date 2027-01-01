@@ -34,6 +34,7 @@
 
 - 인스턴스는 `erp-dev`, 논리 DB는 기존 `test`를 사용한다.
 - TLS 설정은 경로마다 다르다. 앱(MariaDB 드라이버)은 `DATABASE_SSL=true`로 인증서와 호스트 이름을 검증한다. Prisma CLI는 URL에 `sslaccept=strict`가 없으면 TLS 없이 접속하므로 [prisma.config.ts](../../apps/api/prisma.config.ts)가 `DATABASE_SSL=true`일 때 붙인다.
+- 두 경로 모두 **`DATABASE_SSL`이 정확히 `true`일 때만** TLS를 쓴다. 빠지거나 다른 값이면 TLS 없이 접속을 시도한다. TiDB Cloud는 거부하지만 서버가 허용하면 암호화 없이 연결되므로, DB에 접속하는 환경마다 값을 확인한다.
 
 - API 프로세스당 풀 상한 5(환경 변수), 개발 실행은 3. 연결 한도는 모든 실행 위치가 공유한다.
 - 유휴 연결은 300초에 폐기(`idleTimeout`, `minimumIdle: 0`).
@@ -429,7 +430,8 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 - `erp_dev`에는 전역 권한, `GRANT OPTION`, DDL, `DROP`이 없고 추가하지 않는다.
 - `erp_app`과 `erp_migrate`는 DB에 남아 있지만 **쓰지 않는다.** 삭제·잠금·권한 변경은 별도 승인 사항이다.
 - `erp_dev`의 TLS 1.3 연결과 권한 목록을 2026-12-30에 확인했다([검증 기록](10-verification-plan.md#2026-12-30-db-계정-분리와-외래키-인수인계)).
-- **미확인:** 계정별 서버 `REQUIRE` 설정, 테이블 단위 권한. 확인하기 전에는 값을 정해 적지 않는다.
+- `erp_dev`의 계정별 설정은 `REQUIRE NONE`이다([U4](10-verification-plan.md#2027-01-01-db-tls-강제와-계정-설정u4)). 비TLS 접속은 계정이 아니라 **TiDB Cloud의 서버 정책**(`require_secure_transport=1`)이 막는다. 다른 MySQL로 옮기면 서버의 `require_secure_transport=ON`과 계정의 `REQUIRE SSL`을 설정하고 확인한다.
+- **미확인:** 테이블 단위 권한. 업무 테이블을 만든 뒤 확인한다.
 
 접속 경로의 TLS는 [4절](#4-연결-풀)을 따른다. 앱은 `DATABASE_SSL=true`로 인증서와 호스트 이름을 검증하고, Prisma CLI는 `sslaccept=strict`를 쓴다.
 
