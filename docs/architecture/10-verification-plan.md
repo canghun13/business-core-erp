@@ -1649,11 +1649,99 @@ Windows 11, Node 24.21.0, Prisma 7.10.1. **실제 DB에 접속하지 않았고**
 
 **남은 항목:** 업무 테이블이 생기면 그 스키마와 잠금 쿼리로 다시 확인한다. 기존 데이터를 바꾸는 마이그레이션, 적용 도중의 중단(Ctrl+C·연결 끊김), 잠금 대기 초과, Prisma 모델 API와 `uuid(7)`, 선택 참조는 확인하지 않았다. 새 시험 파일은 Linux CI를 거치지 않았다. 회사 PC는 [U26](#2-2-미해결-사항), 남는 위험은 [U27](#2-2-미해결-사항), 복원은 [U1](#2-2-미해결-사항)이다. 실제 업무 마이그레이션은 아직 없다.
 
+### 2027-01-02, 복원 구현과 실행 절차(U1)
+
+Windows 11, Node 24.21.0. **실제 DB에 접속하지 않았고** root를 쓰지 않았으며 `erp-secrets`를 열지 않았다. 백업을 새로 만들지 않았다. 방식은 [ADR-0013](../adr/0013-logical-restore.md)(같은 날 채택)이다.
+
+**확인한 것**
+
+- 기존 백업 `erp-20270101T111752Z-pre-change-u6-trial-data.sql.age`를 이 PC 키로 메모리에 복호화해 `restore:db -- plan`: 체크섬 일치, 테이블 4개·14행(1·3·9·1), 실행 48문장, 제외 20문장(`DROP`·`LOCK`·`KEYS`), 허용 목록 밖 문장 없음. `CREATE TABLE`에 PK 4, UNIQUE 1, FK 2.
+- 대역 서버·더미 값 시험 `test:restore` 16개: 문장 허용 목록, 빈 DB가 아니면 거부, 중간 실패 보고(삭제 없음), TLS 거부 3가지에서 인증값 미전송, 대조, 제약 확인의 rollback, 동시 쓰기 판정.
+- 시험 중 발견해 고침: 드라이버에 `ssl`만 주고 IP 주소로 접속하면 인증서를 `localhost`와 대조해, 다른 이름의 `localhost` 인증서를 받아들였다. DNS 이름 접속(앱의 방식)은 이름이 다르면 `ERR_TLS_CERT_ALTNAME_INVALID`로 거부해 앱은 바꾸지 않았다.
+
+**미확인:** TiDB에 덤프 SQL 적재(특히 외래키 검사를 끄고 자식 테이블을 먼저 만드는 것), 복원 뒤 `SHOW CREATE TABLE`이 원본과 같은지, 제약 동작, 덤프 중 쓰기, Linux CI, 회사 PC.
+
+#### 실행 절차
+
+대상은 `test` DB의 `_prisma_migrations`, `u6_trial_item`, `u6_trial_balance`, `u6_trial_line`뿐이다. 시작 전에 DB를 쓰는 다른 개발 실행과 테스트를 멈춘다. `apply`와 `dev`의 root 비밀번호는 사용자가 직접 입력한다.
+
+```powershell
+Set-Location C:\Users\cangh\portfolio\business-core-erp
+$env:ERP_AGE_IDENTITY = "$env:APPDATA\sops\age\keys.txt"
+$B = '../erp-backups/erp-20270101T111752Z-pre-change-u6-trial-data.sql.age'
+$T = 'apps/api/test/u6-trial'
+function erp($c) { sops exec-env ../erp-secrets/dev.env $c }
+function dev($a) { erp "npm run db:migrate -- $a" }
+function state { Push-Location apps/api; sops exec-env ../../../erp-secrets/dev.env "node ../../scripts/jest.mjs --config jest.u6.config.js -t state"; Pop-Location }
+```
+
+| # | 실행 | 계정 | 기대 결과 |
+| --- | --- | --- | --- |
+| 1 | `state` | erp_dev 읽기 | `tables: []` |
+| 2 | `npm run restore:db -- plan $B` | 없음 | 4개, 14행 |
+| 3 | `erp "npm run restore:db -- apply $B"` | root DDL·INSERT | 테이블 4개 생성, 완료 |
+| 4 | `erp "npm run restore:db -- verify $B"` | erp_dev 읽기 | 정의·행·행 수 일치, 부모 없는 행 0 |
+| 5 | `erp "node scripts/u1-trial.mjs probe"` | erp_dev, rollback | 1062, 1452, 1452, 1451 |
+| 6 | `erp "node scripts/u1-trial.mjs concurrency"` | erp_dev 쓰기 | `PASS`. 시험 테넌트 행을 300회 이내로 넣는다 |
+| 7 | `dev "execute --file $T/cleanup-tables.sql"` 뒤 `state` | root DROP | `_prisma_migrations`만 남음 |
+| 8 | `dev "execute --file $T/cleanup-history.sql"` 뒤 `state` | root DROP | `tables: []` |
+| 9 | 결과 기록, 백업의 `.verified` 작성 | — | — |
+
+- 6은 4가 통과한 뒤에만 실행한다. 6이 넣은 행 때문에 이후의 `verify`는 다르다고 나온다.
+- 기대 결과가 다르면 **멈추고 `state`를 남긴 뒤 보고한다.** 테이블을 그대로 두며 정리(7·8)는 원인을 확인하고 실행한다. `apply`가 중간에 실패한 경우 `cleanup-tables.sql`은 없는 테이블을 건너뛰고, `_prisma_migrations`가 남았을 때만 8을 실행한다. 정리 후 1부터 다시 한다.
+- 8은 이력의 이름이 모두 `u6_trial`일 때만 실행한다. 4의 통과가 백업과 같은 이력(1행)임을 보인다.
+- 1 뒤에 `--kind pre-change --label u1-restore`로 사전 백업을 만든다([09](09-operations.md#논리-백업)의 백업 시점).
+- 6의 판정: 스냅샷 덤프 3회에서 `balance = line = item - 1`이고 덤프 중 커밋이 빠져야 하며, 스냅샷 없는 대조군은 어긋나야 한다. 대조군이 어긋나지 않으면 `INCONCLUSIVE`이며 통과로 적지 않는다.
+
+**U1 판정:** 3~6이 통과해도 두 번째 PC의 사본·복호화가 남는다. 6이 `PASS`면 `--writes-stopped` 제거를 별도 변경으로 검토한다. 결과는 [아래](#2027-01-02-u1-실제-복원과-동시-쓰기-검증)에 있다.
+
+### 2027-01-02, U1 실제 복원과 동시 쓰기 검증
+
+`main` 29d73cc에 커밋하지 않은 복원 준비 파일을 더한 작업 폴더(`feature/database-restore-verification`), Windows 11, Node 24.21.0, TiDB Cloud Starter의 `test` DB. 사용자가 [실행 절차](#실행-절차)의 범위를 승인했다. root 단계(적재, 정리)는 사용자가 비밀번호를 숨김 입력해 직접 실행했고 나머지는 AI 에이전트가 실행했다. 다른 PC의 개발 실행·테스트 중단은 사용자의 실행 조건이며 따로 확인하지 않았다.
+
+| 단계 | 결과 |
+| --- | --- |
+| 시작 상태 | 테이블 0개, 이력 없음 |
+| 사전 백업 | `erp-20270101T232242Z-pre-change-u1-restore.sql.age`, 수신자 2, `--inspect` 테이블 0개·행 0개 |
+| 원본 백업 | `erp-20270101T111752Z-pre-change-u6-trial-data.sql.age`, 4개·14행 |
+| 적재(root) | 테이블 4개 생성, 완료. 외래키 검사를 끈 상태에서 자식 테이블을 먼저 만드는 덤프가 적용됐다 |
+| 대조(`verify`) | 테이블 정의와 행이 문장 그대로 같음. 행 수 1·3·9·1, 외래키 2개의 부모 없는 행 0 |
+| 제약(`probe`) | 중복 코드 1062, 부모 없는 line·balance 1452, 참조 중인 부모 삭제 1451. 모두 rollback |
+| 동시 쓰기(`concurrency`) | `PASS`(아래) |
+| 정리 전 확인 | item 44(9+35), line 35(1+34), balance 4(3+1), 이력 `u6_trial_base` 1행 |
+| 정리(root) | `cleanup-tables.sql`, `cleanup-history.sql` 성공 |
+| 최종 상태 | **테이블 0개, 이력 없음** |
+
+동시 쓰기: item·line 삽입과 balance 증가를 한 트랜잭션으로 34건 커밋하는 동안 덤프했다. 한 시점이면 `balance = line = item - 1`이다.
+
+| 덤프 | 시작까지 커밋 | 끝까지 커밋 | balance / item / line | 판정 |
+| --- | --- | --- | --- | --- |
+| 스냅샷 1 | 8 | 15 | 7 / 7 / 7 | 일치 |
+| 스냅샷 2 | 15 | 21 | 13 / 13 / 13 | 일치 |
+| 스냅샷 3 | 21 | 28 | 20 / 20 / 20 | 일치 |
+| 대조군(스냅샷 없음) | 28 | 33 | 31 / 32 / 33 | **불일치** |
+
+`item`은 시험 시작 행 1개를 뺀 값이다. 스냅샷 덤프는 덤프 중의 커밋이 빠지고 테이블 사이가 맞았고, 같은 조건의 대조군은 어긋나 이 시험이 차이를 잡는 것을 확인했다.
+
+**백업:** 원본과 사전 백업에 `.verified`(2027-01-02)를 적었다. 새 백업은 위 사전 백업 하나다.
+
+**확인하지 않은 것:** 업무 스키마와 큰 데이터, GC 보존(10분)을 넘는 덤프, 덤프 중 DDL, MySQL로의 적재, 새 서버에 계정까지 만드는 복원, 적재 도중 실패의 실제 복구, 회사 PC의 사본·복호화, Linux CI의 `test:restore`.
+
+**판단:** 시험 백업의 실제 복원과 스냅샷 덤프의 동시 쓰기 일관성을 확인했다. 회사 PC의 사본·복호화가 남아 **U1은 미해결**이다. `--writes-stopped` 필수 조건은 [아래](#2027-01-02-쓰기-중지-조건-제거와-adr-0013-채택u1)에서 제거했다.
+
+### 2027-01-02, 쓰기 중지 조건 제거와 ADR-0013 채택(U1)
+
+사용자가 [동시 쓰기 결과](#2027-01-02-u1-실제-복원과-동시-쓰기-검증)를 근거로 `--writes-stopped` 필수 조건의 제거를 정하고 [ADR-0013](../adr/0013-logical-restore.md)을 채택했다. [ADR-0011](../adr/0011-logical-backup.md)의 쓰기 중지는 확인할 때까지의 임시 조건이어서 그 문서는 고치지 않는다.
+
+- [backup-db.mjs](../../scripts/backup-db.mjs)에서 옵션과 검사를 없앴다. 이전 명령처럼 `--writes-stopped`를 주면 사용법 오류로 끝나고 접속하지 않는다. 위의 지난 절차에 있는 명령은 당시 기록이다.
+- 유지: 덤프 중 DDL 금지, GC 보존 안에 끝내기, 스냅샷 설정 실패 시 백업 없음, `erp_dev` 전용과 비밀번호 전달 방식.
+- 회귀: 더미 값의 `test:backup`, `test:restore`와 `npm run check` 통과(Windows). **DB에 접속하지 않았고** 실제 복원·동시 쓰기 검증은 반복하지 않았다. Linux CI는 거치지 않았다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
-| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지(임시)에 의존하며 [`tidb_snapshot` 방식](#2027-01-01-tidb-스냅샷-백업-실제-확인u1)은 빈 DB에서 적용 확인, 덤프 중 쓰기는 미검증. [데이터가 있는 덤프](#2027-01-01-u6-실제-마이그레이션과-무결성-검증)(시험 테이블 14행)의 행 수 일치 확인. 덤프 중 쓰기, 회사 PC 사본, 복원 검증이 남음 |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 업무 데이터가 생기면 복원 연습 대상이 없다 | 두 번째 PC에서 백업을 열 수 있는지 알 수 없다. 업무 스키마의 복원은 확인하지 않았으므로 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**. 시험 백업(4개 테이블 14행)의 [실제 복원·대조·제약·동시 쓰기](#2027-01-02-u1-실제-복원과-동시-쓰기-검증)를 확인했다. 남음: 회사 PC의 사본·복호화. 미확인: 업무 스키마, 큰 데이터, GC 보존을 넘는 덤프, MySQL 적재, 계정까지 만드는 새 서버 복원, 적재 실패의 실제 복구, 회사 PC와 Linux의 실제 백업, Linux CI |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |

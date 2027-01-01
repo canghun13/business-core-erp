@@ -48,6 +48,8 @@ npm run dev
 | `npm run test:pages` | 위 빌드를 Pages처럼 띄워 하위 경로·직접 접근 확인(API 주소 없이 실행) |
 | `npm run test:migrate` | 마이그레이션 인증 중계(대역 서버·더미 값). DB 접속 없음 |
 | `npm run db:migrate` | root 수동 마이그레이션. 실제 실행은 승인 후에만 한다([09](docs/architecture/09-operations.md#수동-마이그레이션)) |
+| `npm run test:restore` | 백업 복원·대조(대역 서버·더미 값). DB 접속 없음 |
+| `npm run restore:db` | 백업 검사(`plan`), 빈 DB에 적재(`apply`, root), 대조(`verify`). `apply`는 승인 후에만 한다([09](docs/architecture/09-operations.md#복원)) |
 | `npm run check` | 형식, 문서, 검사 범위 판별, 백업 스크립트, 마이그레이션 실행기, lint, 타입, 빌드, API 타입, 테스트 |
 
 ### 의존성 설치와 lockfile
@@ -185,5 +187,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0010](docs/adr/0010-single-business-db-account.md) | 단일 업무 DB 계정 |
 | [ADR-0011](docs/adr/0011-logical-backup.md) | DB 논리 백업 방식과 보관 정책 |
 | [ADR-0012](docs/adr/0012-migration-auth-relay.md) | root 마이그레이션의 로컬 인증 중계 |
+| [ADR-0013](docs/adr/0013-logical-restore.md) | 논리 백업의 복원 방식 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.
