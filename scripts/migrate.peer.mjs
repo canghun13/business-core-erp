@@ -4,12 +4,19 @@ import { execFile } from 'node:child_process';
 import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 
-/** parents는 [pid, 부모 pid] 목록. root 자신과 모든 자손을 돌려준다. */
-export function familyOf(root, parents) {
+/**
+ * processes는 [pid, 부모 pid, 생성 시각] 목록. root 자신과 모든 자손을 돌려준다.
+ * Windows는 부모가 죽어도 부모 pid를 남겨 두므로, 재사용된 pid의 옛 자식은 생성 시각으로 거른다.
+ * Linux는 남은 자식의 부모를 바꾸므로 생성 시각을 주지 않는다.
+ */
+export function familyOf(root, processes) {
+  const created = new Map(processes.map(([pid, , time]) => [pid, time]));
   const family = new Set([root]);
   for (let size = 0; size !== family.size;) {
     size = family.size;
-    for (const [pid, parent] of parents) if (family.has(parent)) family.add(pid);
+    for (const [pid, parent, time] of processes) {
+      if (family.has(parent) && !(time < created.get(parent))) family.add(pid);
+    }
   }
   return family;
 }
@@ -52,7 +59,7 @@ async function onWindows(root, peerPort, relayPort) {
   );
   // 두 포트는 숫자라 명령에 그대로 넣는다.
   const script = `(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${Number(peerPort)} -RemotePort ${Number(relayPort)} -ErrorAction Stop).OwningProcess
-Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }`;
+Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)" }`;
   // PowerShell 7에서 물려받은 모듈 경로는 Windows PowerShell의 모듈 로딩을 깨뜨릴 수 있다.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'),

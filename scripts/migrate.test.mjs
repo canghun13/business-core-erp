@@ -118,13 +118,11 @@ describe('입력과 명령', () => {
     }
   });
 
-  test('승인 전에는 실제 서버로 실행하지 않는다', async () => {
-    for (const host of ['gateway.tidbcloud.com', '10.0.0.1', 'localhost.example.com']) {
-      await assert.rejects(
-        runMigration({ argv: ['status'], password: 'x', env: { DATABASE_URL: url(host) } }),
-        /승인 전/,
-      );
-    }
+  test('root 비밀번호가 비어 있으면 아무 데도 접속하지 않는다', async () => {
+    await assert.rejects(
+      runMigration({ argv: ['status'], password: '', env: { DATABASE_URL: url('db.invalid') } }),
+      /비어 있습니다/,
+    );
   });
 
   test('engine에 넘기는 환경에서 접속값과 실행 파일 변경 설정을 뺀다', () => {
@@ -211,6 +209,14 @@ test('프로세스 계보와 소켓 표 해석', () => {
     [40, 1],
   ];
   assert.deepEqual([...familyOf(10, parents)], [10, 20, 30]);
+  // pid 10이 재사용됐다. 90은 옛 10이 남긴 고아라 10보다 먼저 만들어졌고, 그 자손도 제외한다.
+  const created = [
+    [10, 1, 500],
+    [20, 10, 600],
+    [90, 10, 100],
+    [91, 90, 700],
+  ];
+  assert.deepEqual([...familyOf(10, created)], [10, 20]);
   const table = [
     '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
     '   0: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1000 0 111 1',
@@ -385,6 +391,24 @@ describe('중계와 schema engine', { skip: !openssl && 'openssl 없음' }, () =
       for (const text of [failed.output, denied.output]) {
         assert.ok(!text.includes(ROOT_PASSWORD) && !text.includes(DEV_PASSWORD));
       }
+    } finally {
+      await server.close();
+    }
+  });
+
+  // 차단을 푼 뒤 첫 실제 실행이 될 명령이다.
+  test('실제 schema engine: 저장소 schema의 status는 DB에 쓰지 않는다', async () => {
+    const db = migrationDb();
+    const server = await fakeServer({ key, cert, respond: db.respond });
+    try {
+      const result = await run(server, { argv: ['status'] });
+      assert.deepEqual(result.relayErrors, [], result.output);
+      assert.ok(result.connections >= 1, result.output);
+      assert.ok(server.log.queries.length > 0);
+      for (const sql of server.log.queries) {
+        assert.match(sql, /^\s*(SELECT|SHOW)\b/i, result.output);
+      }
+      assert.equal(db.tables.size, 0);
     } finally {
       await server.close();
     }

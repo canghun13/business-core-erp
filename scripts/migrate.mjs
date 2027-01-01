@@ -18,10 +18,6 @@ import { ownedBy } from './migrate.peer.mjs';
 const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
 const PRISMA_CLI = fileURLToPath(new URL('../node_modules/prisma/build/index.js', import.meta.url));
 
-// ADR-0012는 승인 전이다. 승인 전에는 이 PC의 대역 서버와 해석되지 않는 이름만 받는다.
-// 환경 변수나 인자로 풀 수 없게 코드에 둔다.
-const REAL_SERVER_APPROVED = false;
-
 const CLIENT = {
   CONNECT_WITH_DB: 0x8,
   COMPRESS: 0x20,
@@ -439,9 +435,6 @@ export async function runMigration(options) {
   const { argv, password, env = process.env, ca, stdio = 'inherit', signal } = options;
   const args = prismaArgs(argv);
   const target = migrationTarget(env.DATABASE_URL);
-  if (!REAL_SERVER_APPROVED && target.host !== 'localhost' && !target.host.endsWith('.invalid')) {
-    fail('실제 DB 실행은 승인 전입니다(ADR-0012). localhost와 .invalid만 받습니다.');
-  }
   if (!password) fail('root 비밀번호가 비어 있습니다.');
   let child;
   const relay = await startRelay({

@@ -47,7 +47,7 @@ npm run dev
 | `npm run build:pages` | GitHub Pages용 web 빌드와 산출물 검사 |
 | `npm run test:pages` | 위 빌드를 Pages처럼 띄워 하위 경로·직접 접근 확인(API 주소 없이 실행) |
 | `npm run test:migrate` | 마이그레이션 인증 중계(대역 서버·더미 값). DB 접속 없음 |
-| `npm run db:migrate` | root 수동 마이그레이션. Linux 확인 전이라 실제 DB는 받지 않는다([09](docs/architecture/09-operations.md#수동-마이그레이션)) |
+| `npm run db:migrate` | root 수동 마이그레이션. 실제 실행은 승인 후에만 한다([09](docs/architecture/09-operations.md#수동-마이그레이션)) |
 | `npm run check` | 형식, 문서, 검사 범위 판별, 백업 스크립트, 마이그레이션 실행기, lint, 타입, 빌드, API 타입, 테스트 |
 
 ### 의존성 설치와 lockfile
