@@ -51,9 +51,9 @@ npm run dev
 설치는 `npm ci`를 쓴다. `npm install`(패키지 추가 포함)은 `package-lock.json`의 `node_modules/@nestjs/schematics/node_modules/chokidar` 항목을 지운다. 설치 뒤에는 lockfile의 diff를 확인한다.
 
 - 의존성을 바꾸지 않았다면 `git restore package-lock.json`으로 되돌린다. 커밋하지 않은 lockfile 변경이 있으면 함께 사라지므로 먼저 확인한다.
-- 의존성을 바꿨다면 지워진 항목 블록만 이전 lockfile에서 되살리고 `npm ci`로 확인한다. 되살린 뒤 `npm install`을 다시 실행하면 또 지워진다.
+- 의존성을 바꿨다면 **되살리지 않고** 그대로 커밋한다. 이 항목은 `extraneous`(필요 없는 항목)로 표시돼 있고 설치되지 않는다. PR의 CI(`npm ci`, 전체 검사, 이미지)가 통과하는지 본다.
 
-원인과 확인 범위는 [10](docs/architecture/10-verification-plan.md#2026-12-31-openapi-타입-생성)에 있다.
+근거와 확인 범위는 [10](docs/architecture/10-verification-plan.md#2027-01-01-의존성-관리-잔여-확인u8u13)에 있다.
 
 ### API 타입
 
