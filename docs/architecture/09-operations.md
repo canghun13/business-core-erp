@@ -406,7 +406,7 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 | TiDB 자동 백업 | 최근 하루 안의 장애를 새 인스턴스로 복원 | 보관 1일, 인스턴스를 삭제하면 되살릴 방법이 안내되지 않음, 다른 서버로 옮길 수 없음 |
 | 논리 백업 | 마이그레이션·실수에 대비한 장기 사본, MySQL 이전의 입력 | 사람이 실행, 복원 미검증 |
 
-**도구:** MySQL 8.4 LTS의 `mysqldump`(무설치 ZIP 또는 배포판의 클라이언트 패키지). 업무 계정 `erp_dev`로 실행하고 root를 쓰지 않는다. 권한이 모자라면 root로 바꾸지 않고 중단해 다시 정한다.
+**도구:** MySQL 8.4 LTS의 `mysqldump`. 설치 프로그램 없이 공식 압축 배포본에서 필요한 파일만 꺼내 쓴다([받는 법](#mysqldump-받는-법)). 업무 계정 `erp_dev`로 실행하고 root를 쓰지 않는다. 권한이 모자라면 root로 바꾸지 않고 중단해 다시 정한다.
 
 **실행**
 
@@ -417,6 +417,19 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 5. 덤프 중에는 DDL을 실행하지 않는다.
 
 범위는 논리 DB의 테이블 스키마와 데이터(마이그레이션 기록 테이블 포함)다. 계정·권한·환경 변수는 들어가지 않는다.
+
+#### mysqldump 받는 법
+
+로그인 없이 `https://dev.mysql.com/get/Downloads/MySQL-8.4/<파일>`에서 받는다. 아래 버전은 2027-01-01 확인값이며 받을 때 [다운로드 페이지](https://dev.mysql.com/downloads/mysql/8.4.html)의 MD5와 대조한다.
+
+| OS | 파일 | 받는 크기 | 꺼내 쓰는 파일 |
+| --- | --- | --- | --- |
+| Windows x64 | `mysql-8.4.13.1-winx64.zip` | 약 268MB | `bin/mysqldump.exe`, `bin/libssl-3-x64.dll`, `bin/libcrypto-3-x64.dll`(합 약 15MB) |
+| Linux x86_64 (glibc 2.28 이상) | `mysql-8.4.13.1-linux-glibc2.28-x86_64-minimal.tar.xz` | 약 76MB | `bin/mysqldump`, `lib/private`의 `libssl.so.3`·`libcrypto.so.3`(폴더 구조 유지) |
+
+- Windows는 Microsoft Visual C++ 런타임(`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`)이 있어야 한다. 없으면 설치가 필요하다.
+- 저장소 **옆** 폴더(예: `../erp-tools/`)에 두고 실행 스크립트가 상대 경로나 환경 변수로 찾는다. 절대 경로를 적지 않고, 바이너리를 저장소에 커밋하지 않는다.
+- **CA:** `--ssl-ca`에는 Node의 내장 루트 인증서(`tls.rootCertificates`, ISRG Root X1 포함)를 실행할 때 임시 PEM 파일로 써서 넘긴다. 공개 값이라 비밀이 아니며 별도 다운로드가 필요 없다. 실패하면 [ISRG Root X1](https://letsencrypt.org/certs/isrgrootx1.pem)을 받는다.
 
 **보관**
 
