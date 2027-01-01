@@ -199,12 +199,46 @@ Dashboard의 Environment에서 `DATABASE_URL`에 붙여 넣고 재배포가 포�
 | Pages 작업이 실패·취소돼 API가 배포되지 않음 | 실패한 커밋에 배포 필터 대상 변경이 있었는지, Render의 배포 커밋 | 원인을 고친 뒤 **API에 배포할 변경이 남았는지 확인한다.** 수정 커밋이 배포 필터 밖만 바꾸면 자동 배포되지 않을 수 있다(미확인). 남았으면 대상 `main` 커밋의 CI 성공을 확인하고 Manual Deploy |
 | 빌드 실패 | Render의 빌드 로그. CI의 `image` 작업과 비교 | 코드 수정. 무료 빌드 시간을 쓰므로 같은 빌드를 반복하지 않는다 |
 | 상태 점검 실패로 배포 취소 | 런타임 로그, `PORT` 바인딩, 메모리 | 15분 안에 정상이 안 되면 취소되고 기존 인스턴스가 유지된다(문서 확인) |
-| **프로세스 장애**: `live`가 응답 없음 | 로그의 종료·메모리 초과 | Render가 재시작한다. 반복되면 이전 배포로 되돌린다 |
+| **프로세스 장애**: `live`가 응답 없음 | 로그의 종료·메모리 초과 | Render가 재시작한다. 반복되면 [되돌린다](#되돌리기와-자동-배포-재개) |
 | **DB 장애**: `live` 200, `ready` 503 | 로그의 `reason`: `NETWORK`, `TLS`, `AUTHENTICATION`, `UNKNOWN` | 재배포하지 않는다. 접속 문자열, TiDB 상태·무료 한도를 확인한다. `reason`이 없으면 `DATABASE_URL`이 없는 것이다 |
 | 기동 직후 종료 | `DATABASE_URL 형식`, `CORS_ORIGINS`, `TRUST_PROXY` 오류 메시지 | 해당 변수를 고친다. 메시지에 접속 문자열은 나오지 않는다 |
 | 모든 무료 서비스 중지 | 월 사용 시간·전송량 소진 | 다음 달까지 기다린다. 결제 수단을 등록하지 않는다 |
 
-되돌리기: 문제 커밋을 `git revert`해 `main`에 올리는 것이 기본이다. 급하면 Dashboard의 Rollback을 쓴다. **Rollback은 자동 배포를 끄므로** 수정 후 Settings에서 다시 켠다. Free의 이전 빌드는 7일 뒤 만료될 수 있다. 스키마는 함께 되돌아가지 않는다([데이터 보존과 복구](#데이터-보존과-복구)).
+#### 되돌리기와 자동 배포 재개
+
+Rollback 관련 동작은 Render 문서([Rollbacks](https://render.com/docs/rollbacks), [Deploys](https://render.com/docs/deploys))로만 확인했고 실행해 보지 않았다([U19](10-verification-plan.md#2027-01-01-render-rollback과-자동-배포-재개u19)).
+
+기본은 문제 커밋을 `git revert`해 `main`에 올리는 것이다. 검사를 거치고 web과 API가 함께 맞춰진다. 급할 때만 아래 방법을 쓴다.
+
+| 방법 | 환경 변수 | 빌드 | 자동 배포 |
+| --- | --- | --- | --- |
+| Rollback | **대상 배포 때의 값으로 돌아간다** | 하지 않음(이전 산출물) | 꺼진다 |
+| Manual Deploy → Deploy a specific commit | 저장된 현재 값 | 다시 빌드(빌드 시간 사용) | 꺼진다(CLI·API 호출은 유지) |
+
+> **2027-01-01 01:23 UTC(`e04b17b`의 계정 전환 재배포)보다 앞선 배포로 Rollback하지 않는다.** 그때의 `DATABASE_URL`은 root다. 그보다 앞선 코드가 필요하면 Deploy a specific commit을 쓴다.
+
+Rollback 대상은 한 번 Live였던 배포이며 산출물이 남아 있어야 한다. Free 서비스의 산출물은 현재 Live가 아니면 만든 지 7일 뒤 만료되고, Hobby 워크스페이스는 직전 5개까지 보관한다. 만료됐으면 `git revert`한다.
+
+**절차** (Dashboard에서 사용자가 실행한다)
+
+1. 대상 배포의 커밋과 시각을 확인한다. 위 시각 이후인지, 지금의 web이 쓰는 API 계약과 DB 스키마에 맞는지 본다.
+2. Deploys에서 Rollback한다. **실패해도 자동 배포는 꺼진다.**
+3. `/health/live`와 `/health/ready`가 200인지, Environment의 접속 계정 이름이 `erp_dev`인지 확인한다(값을 복사·기록하지 않는다).
+4. 복귀 전까지 **Blueprint Manual sync를 누르지 않는다.** `render.yaml`의 `autoDeployTrigger: checksPass`가 꺼 둔 설정을 덮어써 문제 커밋이 다시 배포될 수 있다.
+
+**최신 버전으로 복귀**
+
+1. 수정 또는 `git revert`를 PR로 `main`에 병합하고, **그 커밋의 CI 성공**과 배포 대상 파일의 반영을 확인한다.
+2. Settings의 Auto-Deploy를 **After CI Checks Pass**로 되돌린다. Render는 연결 브랜치의 최신 커밋을 다시 배포한다. 즉시인지 다음 push인지, 이때 검사를 보는지는 문서에 없으므로 **`main`이 정상일 때만 켠다.**
+3. 배포가 시작되지 않으면 검사를 다시 확인한 뒤 Manual Deploy → Deploy latest commit을 실행한다.
+4. 배포 커밋이 `main`의 확인한 커밋인지, `/health/live`·`/health/ready`와 공개 화면이 정상인지, Auto-Deploy가 켜져 있는지 확인한다. Rollback 뒤의 일반 배포는 저장된 현재 설정을 다시 적용한다.
+
+**주의**
+
+- Manual Deploy, deploy hook, API, Rollback, Blueprint sync가 CI 검사를 확인한다는 설명은 문서에 없다. **확인하지 않는 것으로 보고** 사람이 먼저 확인한다.
+- Rollback은 Pages를 되돌리지 않는다. API만 과거로 가면 새 web이 없는 API를 부를 수 있다. web도 되돌리려면 `git revert`가 필요하다.
+- DB 스키마와 데이터는 되돌아가지 않는다. 마이그레이션이 생기면 되돌릴 대상 코드가 현재 스키마에서 동작하는지 먼저 확인한다([데이터 보존과 복구](#데이터-보존과-복구)).
+- Free에서 Rollback을 쓸 수 있고 별도 요금 설명은 없다. 다시 빌드하는 복구는 월 500분의 빌드 시간을 쓰며, 결제 수단이 없으면 소진 뒤 새 빌드가 그달 말까지 막힌다.
 
 #### 무료 자원 보호
 
