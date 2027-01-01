@@ -1,10 +1,14 @@
 // DB 논리 백업: mysqldump → age. 평문은 파일로 쓰지 않는다. 절차는 docs/architecture/09-operations.md 8절.
 //   node scripts/backup-db.mjs --check            도구 탐색과 버전 확인. 접속 정보를 읽지 않는다.
-//   node scripts/backup-db.mjs [--label <이름>]   백업. DATABASE_URL은 sops exec-env로 주입한다.
+//   node scripts/backup-db.mjs --kind weekly --writes-stopped   주간 백업. DATABASE_URL은 sops exec-env로 주입한다.
+//   node scripts/backup-db.mjs --kind pre-change --label <이름> --writes-stopped   위험 변경 전 백업
+//   node scripts/backup-db.mjs --inspect <파일>   복호화해 체크섬·완료 표시·테이블별 행 수 확인
+//   node scripts/backup-db.mjs --retention        보존 대상과 정리 후보 조회. 지우지 않는다.
 //
 // 환경 설정(상대 경로는 저장소 루트 기준)
-//   ERP_BACKUP_DIR         저장소 밖의 기존 폴더. 필수이며 기본값이 없다.
-//   ERP_BACKUP_RECIPIENTS  age 공개키 둘 이상(쉼표 구분)
+//   ERP_BACKUP_DIR         Git 작업 폴더 밖의 기존 폴더. 필수이며 기본값이 없다.
+//   ERP_BACKUP_RECIPIENTS  age 공개키 둘 이상(쉼표 구분). 백업에만 쓴다.
+//   ERP_AGE_IDENTITY       이 PC의 age 개인키 파일 위치. --inspect에만 쓴다.
 //   ERP_MYSQLDUMP, ERP_AGE 실행 파일 위치. 없으면 ../erp-tools/와 PATH에서 찾는다.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -18,14 +22,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-// MYSQL_PWD 사용은 승인 전이다. 승인 전에는 해석되지 않는 예약 도메인(.invalid)의 더미 접속값만 받는다.
-// 환경 변수나 인자로 풀 수 없게 코드에 둔다.
-const CREDENTIAL_USE_APPROVED = false;
-
+// 백업은 업무 계정으로만 한다(ADR-0011). TiDB Cloud의 계정 이름은 `<접두어>.<이름>`이다.
+const ACCOUNT = 'erp_dev';
+const KEEP_WEEKLY = 4;
+const KEEP_DAYS_AFTER_VERIFIED = 30;
+const BACKUP_NAME = /^erp-(\d{8}T\d{6}Z)-(weekly|pre-change-[A-Za-z0-9_-]{1,80})\.sql\.age$/;
 const COMPLETED = '-- Dump completed';
 const LOCK_NAME = 'erp-backup.lock';
 const CA_PREFIX = 'erp-backup-ca-';
-const PARTIAL = /^erp-.*\.age\.partial$/;
+const PARTIAL = /^erp-.*\.(age|sha256)\.partial$/;
 
 /** 메시지에 접속값을 넣지 않는 오류. */
 export class BackupError extends Error {}
@@ -50,7 +55,8 @@ export function parseDatabaseUrl(value) {
     fail('DATABASE_URL에 mysql 프로토콜, 호스트, 계정, 비밀번호가 있어야 합니다.');
   }
   if (!/^[A-Za-z0-9_]+$/.test(database)) fail('DATABASE_URL의 DB 이름이 올바르지 않습니다.');
-  if (/(^|\.)root$/i.test(user)) fail('root 계정으로는 백업하지 않습니다.');
+  if (user.split('.').pop() !== ACCOUNT)
+    fail(`백업은 ${ACCOUNT} 계정으로만 합니다. 접속하지 않았습니다.`);
   return { host: url.hostname, port: url.port || '3306', user, password, database };
 }
 
@@ -75,13 +81,16 @@ function tool(file, label) {
     : { command: file, args: [] };
 }
 
-export function findTools(env = process.env, root = REPO_ROOT) {
-  const configured = (value) => value && path.resolve(root, value);
-  const onPath = (env.PATH ?? env.Path ?? '')
+const findOnPath = (name, env) =>
+  (env.PATH ?? env.Path ?? '')
     .split(path.delimiter)
     .filter((dir) => path.isAbsolute(dir))
-    .map((dir) => path.join(dir, exe('age')))
+    .map((dir) => path.join(dir, exe(name)))
     .find(isFile);
+
+export function findTools(env = process.env, root = REPO_ROOT) {
+  const configured = (value) => value && path.resolve(root, value);
+  const onPath = findOnPath('age', env);
   return {
     mysqldump: tool(
       configured(env.ERP_MYSQLDUMP) ||
@@ -92,7 +101,7 @@ export function findTools(env = process.env, root = REPO_ROOT) {
   };
 }
 
-function resolveBackupDir(value, root) {
+function resolveBackupDir(value, root = REPO_ROOT) {
   if (!value) fail('ERP_BACKUP_DIR가 없습니다.');
   let dir;
   try {
@@ -101,11 +110,13 @@ function resolveBackupDir(value, root) {
     fail('ERP_BACKUP_DIR 폴더가 없습니다.');
   }
   if (!fs.statSync(dir).isDirectory()) fail('ERP_BACKUP_DIR가 폴더가 아닙니다.');
-  const relative = path.relative(fs.realpathSync.native(root), dir);
-  const outside =
-    relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
-  if (!outside) fail('ERP_BACKUP_DIR는 저장소 밖이어야 합니다.');
-  return dir;
+  // 이 저장소나 erp-secrets처럼 커밋·푸시될 수 있는 곳에는 두지 않는다.
+  for (let current = dir; ; current = path.dirname(current)) {
+    if (fs.existsSync(path.join(current, '.git'))) {
+      fail('ERP_BACKUP_DIR는 Git 작업 폴더 밖이어야 합니다.');
+    }
+    if (current === path.dirname(current)) return dir;
+  }
 }
 
 // 자식에게는 필요한 변수만 넘긴다. DATABASE_URL, SOPS_*, MYSQL_* 등은 상속되지 않는다.
@@ -162,19 +173,31 @@ function captureStderr(child, secrets) {
   return () =>
     secrets
       .reduce((result, secret) => result.replaceAll(secret, '***'), text)
+      // 접속 오류에는 클라이언트 IP도 들어간다.
+      .replace(/\b(\d{1,3}\.){3}\d{1,3}\b/g, '***')
       .trim()
       .slice(-2000);
 }
 
-export async function runBackup({ env = process.env, root = REPO_ROOT, label, now, signal } = {}) {
+export async function runBackup({
+  env = process.env,
+  root = REPO_ROOT,
+  kind,
+  label,
+  writesStopped,
+  now,
+  signal,
+} = {}) {
   const db = parseDatabaseUrl(env.DATABASE_URL);
-  if (!CREDENTIAL_USE_APPROVED && !db.host.endsWith('.invalid')) {
-    fail(
-      '실제 인증정보 사용은 승인 전입니다(MYSQL_PWD 미승인). .invalid 호스트의 더미 값만 받습니다.',
-    );
+  if (kind !== 'weekly' && kind !== 'pre-change') fail('--kind는 weekly 또는 pre-change입니다.');
+  if (kind === 'weekly' && label !== undefined) fail('--label은 pre-change에만 씁니다.');
+  if (kind === 'pre-change' && !/^[A-Za-z0-9_-]{1,80}$/.test(label ?? '')) {
+    fail('pre-change에는 --label(영문, 숫자, _, - 80자까지)이 필요합니다.');
   }
-  if (label !== undefined && !/^[A-Za-z0-9_-]{1,80}$/.test(label)) {
-    fail('--label은 영문, 숫자, _, -로 80자까지입니다.');
+  // TiDB에서는 UNLOCK TABLES가 트랜잭션을 끝내 mysqldump의 --single-transaction이 실패한다.
+  // 스냅샷이 없으므로 일관성은 쓰기를 멈춰야만 얻는다. 실행자가 확인했다고 밝혀야 한다.
+  if (writesStopped !== true) {
+    fail('DB 쓰기를 멈춘 것을 확인하고 --writes-stopped를 지정합니다.');
   }
   const recipients = parseRecipients(env.ERP_BACKUP_RECIPIENTS);
   const dir = resolveBackupDir(env.ERP_BACKUP_DIR, root);
@@ -182,9 +205,14 @@ export async function runBackup({ env = process.env, root = REPO_ROOT, label, no
   signal?.throwIfAborted();
 
   const stamp = (now ?? new Date()).toISOString().replace(/[-:]|\.\d+/g, '');
-  const name = `erp-${stamp}${label ? `-${label}` : ''}.sql.age`;
+  const name = `erp-${stamp}-${kind}${label ? `-${label}` : ''}.sql.age`;
   const target = path.join(dir, name);
-  const partial = `${target.slice(0, -'.age'.length)}.${randomBytes(4).toString('hex')}.age.partial`;
+  const unique = randomBytes(4).toString('hex');
+  const partial = `${target.slice(0, -'.age'.length)}.${unique}.age.partial`;
+  const checksum = `${target}.sha256`;
+  const checksumPartial = `${target}.${unique}.sha256.partial`;
+  let published = false;
+  let wroteChecksum = false;
 
   const lock = acquireLock(dir);
   const children = [];
@@ -219,12 +247,12 @@ export async function runBackup({ env = process.env, root = REPO_ROOT, label, no
         `--user=${db.user}`,
         '--ssl-mode=VERIFY_IDENTITY',
         `--ssl-ca=${caFile}`,
-        '--single-transaction',
         '--no-tablespaces',
         '--skip-lock-tables',
         '--skip-triggers',
         '--set-gtid-purged=OFF',
         '--column-statistics=0',
+        '--skip-extended-insert', // 한 줄에 한 행. --inspect가 행 수를 센다.
         db.database,
       ],
       {
@@ -236,7 +264,15 @@ export async function runBackup({ env = process.env, root = REPO_ROOT, label, no
     children.push(dump);
     signal?.addEventListener('abort', killAll, { once: true });
 
-    const secrets = [env.DATABASE_URL, db.password, encodeURIComponent(db.password)];
+    // 계정 접두어와 호스트도 공개하지 않는다(09 11절). 긴 값부터 가린다.
+    const prefix = db.user.includes('.') ? db.user.slice(0, db.user.indexOf('.')) : '';
+    const secrets = [
+      env.DATABASE_URL,
+      db.password,
+      encodeURIComponent(db.password),
+      db.host,
+      prefix,
+    ].filter(Boolean);
     const dumpStderr = captureStderr(dump, secrets);
     const ageStderr = captureStderr(age, secrets);
     const dumpDone = finished(dump);
@@ -285,11 +321,27 @@ export async function runBackup({ env = process.env, root = REPO_ROOT, label, no
       );
     }
 
-    const cipher = createHash('sha256');
-    for await (const chunk of fs.createReadStream(partial)) cipher.update(chunk);
-    if (fs.existsSync(target)) fail(`같은 이름의 백업이 있습니다: ${name}`);
+    const result = {
+      file: target,
+      bytes,
+      plainSha256: hash.digest('hex'),
+      sha256: await fileSha256(partial),
+      // 성공해도 경고가 있을 수 있다. 접속값은 가린 상태다.
+      warnings: [dumpStderr(), ageStderr()].filter(Boolean).join('\n'),
+    };
+    if (fs.existsSync(target) || fs.existsSync(checksum)) {
+      fail(`같은 이름의 백업이 있습니다: ${name}`);
+    }
+    // 체크섬 파일을 먼저 놓는다. 최종 이름의 백업에는 항상 체크섬 파일이 있다.
+    fs.writeFileSync(
+      checksumPartial,
+      `${result.sha256}  ${name}\n# plain-sha256 ${result.plainSha256}\n`,
+    );
+    fs.renameSync(checksumPartial, checksum);
+    wroteChecksum = true;
     fs.renameSync(partial, target);
-    return { file: target, bytes, plainSha256: hash.digest('hex'), sha256: cipher.digest('hex') };
+    published = true;
+    return result;
   } finally {
     signal?.removeEventListener('abort', killAll);
     // 끝나지 않은 자식이 있으면 종료를 기다린 뒤 지운다(Windows는 열린 파일을 지우지 못한다).
@@ -302,9 +354,116 @@ export async function runBackup({ env = process.env, root = REPO_ROOT, label, no
       }),
     );
     fs.rmSync(partial, { force: true });
+    fs.rmSync(checksumPartial, { force: true });
+    if (wroteChecksum && !published) fs.rmSync(checksum, { force: true });
     if (caDir) fs.rmSync(caDir, { recursive: true, force: true });
     fs.rmSync(lock, { force: true });
   }
+}
+
+async function fileSha256(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function readChecksum(file) {
+  let text;
+  try {
+    text = fs.readFileSync(`${file}.sha256`, 'utf8');
+  } catch {
+    return undefined;
+  }
+  const cipher = text.match(/^([0-9a-f]{64}) [ *]/m)?.[1];
+  const plain = text.match(/^# plain-sha256 ([0-9a-f]{64})$/m)?.[1];
+  return cipher && plain ? { cipher, plain } : undefined;
+}
+
+/** 복호화 결과는 메모리에서만 읽고 파일로 쓰지 않는다. */
+export async function inspectBackup(file, { env = process.env, root = REPO_ROOT } = {}) {
+  const target = path.resolve(root, file);
+  if (!isFile(target)) fail('백업 파일이 없습니다.');
+  const expected = readChecksum(target);
+  if (!expected) fail('체크섬 파일(.sha256)이 없거나 형식이 다릅니다.');
+  if ((await fileSha256(target)) !== expected.cipher) fail('암호문의 SHA-256이 다릅니다.');
+  const identity = env.ERP_AGE_IDENTITY && path.resolve(root, env.ERP_AGE_IDENTITY);
+  if (!identity || !isFile(identity)) fail('ERP_AGE_IDENTITY에 개인키 파일 위치가 필요합니다.');
+  const { command, args } = tool(
+    (env.ERP_AGE && path.resolve(root, env.ERP_AGE)) || findOnPath('age', env),
+    'age',
+  );
+  const age = spawn(command, [...args, '-d', '-i', identity, target], {
+    env: childEnv(),
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  const done = finished(age);
+  const hash = createHash('sha256');
+  const tables = new Map();
+  let rest = '';
+  let last = '';
+  const read = (line) => {
+    if (line.trim()) last = line;
+    const match = line.match(/^(CREATE TABLE|INSERT INTO) `((?:[^`]|``)+)`/);
+    if (!match) return;
+    const [, statement, name] = match;
+    tables.set(name, (tables.get(name) ?? 0) + (statement === 'INSERT INTO' ? 1 : 0));
+  };
+  // latin1은 바이트를 그대로 옮긴다. 이름은 마지막에 UTF-8로 되돌린다.
+  for await (const chunk of age.stdout ?? []) {
+    hash.update(chunk);
+    const lines = (rest + chunk.toString('latin1')).split('\n');
+    rest = lines.pop();
+    lines.forEach(read);
+  }
+  read(rest);
+  const result = await done;
+  if (result.code !== 0) fail(`복호화에 실패했습니다: age ${result.reason}`);
+  if (hash.digest('hex') !== expected.plain) fail('복호화 결과의 SHA-256이 다릅니다.');
+  if (!last.startsWith(COMPLETED)) fail(`완료 표시(${COMPLETED}) 없음`);
+  return [...tables].map(([name, rows]) => ({
+    name: Buffer.from(name, 'latin1').toString('utf8'),
+    rows,
+  }));
+}
+
+/**
+ * 보존 정책에 따른 분류만 한다. 어떤 파일도 지우거나 바꾸지 않는다.
+ * 위험 변경 전 백업의 검증일은 `<백업 파일>.verified`에 YYYY-MM-DD로 사람이 적는다.
+ */
+export async function retention({ env = process.env, root = REPO_ROOT, now = new Date() } = {}) {
+  const dir = resolveBackupDir(env.ERP_BACKUP_DIR, root);
+  const report = [];
+  let weekly = 0;
+  // 이름이 UTC 시각으로 시작하므로 역순이 최신순이다.
+  for (const name of fs.readdirSync(dir).sort().reverse()) {
+    const match = name.match(BACKUP_NAME);
+    if (!match) continue;
+    const file = path.join(dir, name);
+    let status;
+    if (readChecksum(file)?.cipher !== (await fileSha256(file))) {
+      // 손상된 파일은 최근 4개에 세지 않고 정리 후보로도 올리지 않는다.
+      status = '확인 필요: 체크섬 없음 또는 불일치';
+    } else if (match[2] === 'weekly') {
+      status = ++weekly <= KEEP_WEEKLY ? '보관: 주간 최근 4개' : '정리 후보: 주간 4개 초과';
+    } else {
+      let verified = NaN;
+      try {
+        const text = fs.readFileSync(`${file}.verified`, 'utf8').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(text)) verified = Date.parse(text);
+      } catch {
+        // 검증일 파일이 없으면 보관한다.
+      }
+      const expired = now.getTime() >= verified + (KEEP_DAYS_AFTER_VERIFIED + 1) * 86_400_000;
+      status = Number.isNaN(verified)
+        ? '보관: 검증일 기록 없음'
+        : expired
+          ? '정리 후보: 검증 후 30일 경과'
+          : '보관: 검증 후 30일 이내';
+    }
+    report.push({ name, status });
+  }
+  return report;
 }
 
 async function check() {
@@ -329,17 +488,40 @@ async function check() {
 
 async function main(argv) {
   if (argv.length === 1 && argv[0] === '--check') return check();
-  if (argv.length !== 0 && !(argv.length === 2 && argv[0] === '--label')) {
-    fail('사용법: backup-db.mjs [--check | --label <이름>]');
+  const usage =
+    '사용법: backup-db.mjs --check | --kind weekly --writes-stopped | --kind pre-change --label <이름> --writes-stopped | --inspect <파일> | --retention';
+  if (argv.length === 1 && argv[0] === '--retention') {
+    for (const { name, status } of await retention()) console.log(`${status}  ${name}`);
+    return;
   }
+  if (argv.length === 2 && argv[0] === '--inspect') {
+    const tables = await inspectBackup(argv[1]);
+    console.log('체크섬(암호문·평문)과 완료 표시 확인');
+    console.log(`테이블 ${tables.length}개, 행 ${tables.reduce((sum, t) => sum + t.rows, 0)}개`);
+    for (const { name, rows } of tables) console.log(`  ${name}: ${rows}`);
+    return;
+  }
+  const options = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    if (argv[i] === '--writes-stopped' && !options.writesStopped) {
+      options.writesStopped = true;
+      i -= 1;
+      continue;
+    }
+    const key = { '--kind': 'kind', '--label': 'label' }[argv[i]];
+    if (!key || key in options || argv[i + 1] === undefined) fail(usage);
+    options[key] = argv[i + 1];
+  }
+  if (!options.kind) fail(usage);
   const controller = new AbortController();
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
     process.on(name, () => controller.abort());
   }
-  const result = await runBackup({ label: argv[1], signal: controller.signal });
+  const result = await runBackup({ ...options, signal: controller.signal });
   console.log(`백업 파일: ${result.file}`);
   console.log(`평문 ${result.bytes}바이트, SHA-256 ${result.plainSha256}`);
   console.log(`암호문 SHA-256 ${result.sha256}`);
+  if (result.warnings) console.log(`경고:\n${result.warnings}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

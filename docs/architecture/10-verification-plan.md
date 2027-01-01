@@ -1004,7 +1004,7 @@ Windows 11, Node 24.21.0, npm 11.19.0. DB에 접속하지 않았고, 저장소�
 
 **사용자 결정 필요:**
 
-1. `mysqldump` 설치 승인(집·회사 PC)과 [권장안](09-operations.md#논리-백업-권장안-미확정)의 채택.
+1. `mysqldump` 설치 승인(집·회사 PC)과 [권장안](09-operations.md#논리-백업)의 채택.
 2. `MYSQL_PWD` 사용. MySQL 문서는 매우 안전하지 않다고 경고한다. 대안은 실행 때마다 직접 입력(비밀번호를 사람이 열어 봐야 함) 또는 평문 옵션 파일이며 둘 다 권장하지 않는다.
 3. 보관 개수·기간과 PC 사이 전달 방법.
 4. 임시 인스턴스를 쓴 복원 검증을 한 번 할지, 그 시점.
@@ -1082,7 +1082,7 @@ Windows 11, Node 24.21.0. **도구를 설치하거나 실행하지 않았고** D
 - Windows ZIP은 일부만 읽어 **파일 전체의 MD5(`d05e97a33b1bb0f49d88f09447bc3f9c`, 페이지 값)는 대조하지 않았다.** 실제로 받을 때 대조한다.
 - 클라이언트만 담은 공식 압축본은 읽은 문서에 없어 서버 배포본에서 꺼낸다. Linux 배포판 패키지는 설치가 필요해 고르지 않았다.
 - CMD·PowerShell은 같은 실행 파일을 Node 스크립트가 부르므로 셸 문법에 의존하지 않을 것으로 **본다**(실행 안 함).
-- SOPS+age 연계: `sops exec-env` → Node 스크립트 → `mysqldump` → `age`. [권장안](09-operations.md#논리-백업-권장안-미확정)과 같고 `MYSQL_PWD`는 **미승인 후보**다.
+- SOPS+age 연계: `sops exec-env` → Node 스크립트 → `mysqldump` → `age`. [권장안](09-operations.md#논리-백업)과 같고 `MYSQL_PWD`는 **미승인 후보**다.
 - MySQL 이전: 같은 8.4 LTS로 적재하는 것을 전제로 한다. 앞선 판단과 같으며 **미검증**이다.
 
 **남은 미검증:** 꺼낸 파일만으로의 실행, TiDB 접속과 인증 방식(`mysql_native_password`), Node CA PEM을 `mysqldump`가 받아들이는지, Linux 실행, 덤프와 복원.
@@ -1138,7 +1138,7 @@ Windows 11, Node 24.21.0, MySQL 8.4.13.1 ZIP. 사용자가 받기·압축 해제
 | 압축 해제 | 세 파일만 `../erp-tools/mysql-8.4/bin/`에. 크기 7,146,624 / 1,296,520 / 6,946,448바이트 |
 | 파일 서명 | 세 파일 모두 Authenticode `Valid`, `mysqldump.exe` 서명자 Oracle America, Inc. |
 | `--version` | `Ver 8.4.13 for Win64 on x86_64`, 종료 0. `PATH`를 System32만 남겨도 실행됨 |
-| `--help` | 종료 0. [권장안](09-operations.md#논리-백업-권장안-미확정)의 옵션과 `--column-statistics=0`이 파싱됨. 없는 옵션은 종료 2 |
+| `--help` | 종료 0. [권장안](09-operations.md#논리-백업)의 옵션과 `--column-statistics=0`이 파싱됨. 없는 옵션은 종료 2 |
 | Node | 저장소 루트 기준 상대 경로로 탐색해 `spawnSync`(셸 없음, 환경 변수는 `SystemRoot`만) 실행 성공 |
 | 셸 | CMD, PowerShell, Git Bash에서 성공 |
 | 정리 | ZIP, 서명, 키, 임시 GPG 홈, 시험 스크립트 삭제. 저장소에 바이너리와 코드를 더하지 않음 |
@@ -1180,11 +1180,51 @@ Windows 11, Node 24.21.0, age 1.4.0, SOPS 3.13.3, mysqldump 8.4.13. [backup-db.m
 
 **판단:** 실행 구조는 더미 환경에서 확인했다. `MYSQL_PWD`와 보관 정책은 미승인이고 **U1은 미해결**이다.
 
+### 2027-01-01, 실제 TiDB 백업 검증(U1)
+
+Windows 11, Node 24.21.0, mysqldump 8.4.13, age 1.4.0, SOPS 3.13.3, TiDB v8.5.3-serverless. 사용자가 `MYSQL_PWD`와 [보관 정책](../adr/0011-logical-backup.md)을 승인한 뒤 실제 `dev.env`의 `erp_dev`로 실행했다. root, 권한·데이터·스키마 변경, 복원, 마이그레이션, 설치는 없었다.
+
+**사전 확인(읽기 전용)**
+
+| 확인 | 결과 |
+| --- | --- |
+| 권한 | `USAGE`와 `test.*`의 `SELECT, INSERT, UPDATE, DELETE`뿐. `SHOW VIEW`, `LOCK TABLES`, `PROCESS` 없음 |
+| 객체 | 테이블·뷰 0개 |
+| `mysqldump` TLS(없는 사용자, 더미 비밀번호) | Node 루트 CA PEM과 실제 호스트: TLS 통과 후 1045. 관계없는 CA 하나: 2026 `certificate verify failed`. IP 주소: 2026 |
+
+**첫 백업: 실패.** `--single-transaction`을 넣은 권장 옵션에서 `RELEASE SAVEPOINT sp`가 1305로 실패했다. 백업 파일, `.partial`, CA 임시 폴더는 남지 않았다.
+
+- `information_schema.statements_summary_history`의 문장 순서: `START TRANSACTION … WITH CONSISTENT SNAPSHOT` → `UNLOCK TABLES` → `SAVEPOINT sp` → `RELEASE SAVEPOINT sp`.
+- 같은 문장을 Node 드라이버로 재현했다. `UNLOCK TABLES` 뒤 `@@tidb_current_ts`가 0(트랜잭션 없음)이 되고 `RELEASE SAVEPOINT`가 1305였다. `UNLOCK TABLES`를 빼면 트랜잭션이 유지되고 성공했다.
+- 따라서 이 조합은 실패할 뿐 아니라 **일관된 스냅샷을 만들지 못한다.** `--help`에 `--init-command`가 없어 TiDB의 스냅샷 지정 변수를 넘길 방법을 찾지 못했다.
+
+**대응:** `--single-transaction`을 빼고 `--writes-stopped` 확인을 필수로 했다. 행 수를 셀 수 있게 `--skip-extended-insert`를 더했다.
+
+**두 번째 백업: 성공**(`--kind weekly`, 저장소 옆 `../erp-backups`)
+
+| 확인 | 결과 |
+| --- | --- |
+| 종료 코드와 완료 표시 | 0, `-- Dump completed` |
+| 크기 | 평문 1,336바이트, 암호문 4,552바이트, 평문 파일 없음 |
+| 암호화 | 수신자 2(`mlkem768x25519`). 이 PC의 개인키로 복호화 |
+| 체크섬 | `sha256sum -c` 일치. `--inspect`에서 암호문·평문 SHA-256 일치 |
+| 테이블·행 | 0·0. 전후에 DB에서 직접 센 값과 같음(빈 DB 정상 처리) |
+| 일관성 | 테이블이 없고 쓰기 경로가 없어 성립. **데이터가 있을 때의 일관성은 검증하지 않았다** |
+| 보존 조회 | "보관: 주간 최근 4개" 1건, 삭제 없음 |
+
+**회귀:** 실패·중단·민감정보·경로 시험과 새 `--inspect`·보존 분류 시험을 Windows에서 실행했다(`test:backup`). Linux는 이전 병합([PR #41](https://github.com/canghun13/business-core-erp/pull/41))의 CI `check` 성공까지가 확인 범위이며, **이번에 바꾼 코드는 Linux에서 실행하지 않았다.**
+
+**발견해 고친 것:** `mysqldump`의 접속 오류에 계정 접두어, 호스트, 클라이언트 IP가 들어가 가림 대상에 더했다. 성공한 실행의 경고를 버리던 것을 출력하게 했다(이번 실제 백업 뒤에 고쳐, 그 실행의 경고 유무는 알 수 없다).
+
+**미검증:** 테이블과 데이터가 있는 DB의 덤프(TiDB에서 다른 문장이 실패할 수 있다), 쓰기 중지 절차의 실제 적용, 실제 복원과 덤프 SQL의 MySQL·TiDB 적용, 두 번째 PC의 사본·복호화, 회사 PC와 Linux에서의 실제 백업, Windows 콘솔 Ctrl+C.
+
+**판단:** 빈 DB의 실제 백업 경로는 확인했다. 복원은 확인하지 않았고 **U1은 미해결**이다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
-| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값) 확인. [도구·보관 권장안](#2027-01-01-백업-도구와-보관-정책-검토u1)은 승인 전이며 덤프 실행, 복원 검증이 남음 |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. Windows에서 [`mysqldump` 확보와 실행](#2027-01-01-mysqldump-확보와-실행-확인u1), [실행 스크립트](#2027-01-01-백업-실행-스크립트-구현u1)(더미 값), [빈 DB의 실제 백업](#2027-01-01-실제-tidb-백업-검증u1) 확인. 데이터가 있을 때의 일관성은 쓰기 중지에 의존. 데이터가 있는 덤프, 회사 PC 사본, 복원 검증이 남음 |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |

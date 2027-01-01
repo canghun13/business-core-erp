@@ -43,7 +43,7 @@ npm run dev
 | `npm run check:api-types` | 커밋된 타입이 서버 계약과 같은지 확인(API 빌드 후) |
 | `npm run test:ci-scope` | CI 검사 범위 판별 |
 | `npm run test:backup` | DB 백업 스크립트(더미 도구·값). DB 접속 없음 |
-| `npm run backup:db` | DB 논리 백업. 아직 더미 값만 받는다([09](docs/architecture/09-operations.md#실행-스크립트)) |
+| `npm run backup:db` | DB 논리 백업·확인·보존 조회([09](docs/architecture/09-operations.md#논리-백업)) |
 | `npm run build:pages` | GitHub Pages용 web 빌드와 산출물 검사 |
 | `npm run test:pages` | 위 빌드를 Pages처럼 띄워 하위 경로·직접 접근 확인(API 주소 없이 실행) |
 | `npm run check` | 형식, 문서, 검사 범위 판별, 백업 스크립트, lint, 타입, 빌드, API 타입, 테스트 |
@@ -181,5 +181,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0008](docs/adr/0008-openapi-type-generation.md) | web의 API 타입 생성 |
 | [ADR-0009](docs/adr/0009-render-deployment.md) | Render 배포 방식 |
 | [ADR-0010](docs/adr/0010-single-business-db-account.md) | 단일 업무 DB 계정 |
+| [ADR-0011](docs/adr/0011-logical-backup.md) | DB 논리 백업 방식과 보관 정책 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.
