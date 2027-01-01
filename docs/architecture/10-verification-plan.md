@@ -851,6 +851,30 @@ GitHub 공개 API(읽기)와 Render·GitHub 공식 문서를 확인했다. **실
 
 복구 가능성: 현재 코드는 `main`에 있어 Deploy latest commit으로 돌아올 수 있고, 빌드가 막히면 돌아올 수 없으므로 1의 여유 확인이 필요하다. 비용은 0원이며 복귀 배포가 빌드하면 빌드 시간을 쓴다.
 
+### 2027-01-01, Linux·Docker 통합 실행(U10)
+
+`main`의 CI 실행 결과를 GitHub 공개 API로 읽었다. **작업·단계의 성공 여부와 시간만 확인했고 로그 본문은 읽지 않았다.** 새로 실행하거나 배포하지 않았고 DB에 접속하지 않았다. 로컬 PC에는 Docker와 WSL이 없다.
+
+대상: [`d3bf655`의 실행](https://github.com/canghun13/business-core-erp/actions/runs/53083910789)(`ubuntu-latest`). 이후 `main`(`94222b7`)까지는 문서만 바뀌었다. 계약 테스트를 더한 [`88c3b98`의 실행](https://github.com/canghun13/business-core-erp/actions/runs/53081998196)도 같은 결과다.
+
+| 단계 | 결과 | 이 단계가 확인하는 범위([ci.yml](../../.github/workflows/ci.yml)) |
+| --- | --- | --- |
+| `check`: `npm ci`, `npm run check` | 성공(33초) | Linux에서 workspaces 설치, API 빌드, OpenAPI 생성, web 타입 일치(`check:api-types`), [계약 테스트](../../apps/api/test/api-contract.spec.ts)의 타입 생성과 `tsc` |
+| `check`: E2E 2단계 | 성공 | Linux의 빌드 결과와 실제 API |
+| `image`: 빌드 | 성공(24초) | 계약 선언이 든 API를 실제 Dockerfile로 빌드 |
+| `image`: 런타임 의존성 | 성공 | 네트워크 없이 의존성 누락 검사, Prisma client·드라이버 적재 |
+| `image`: 기동 | 성공 | 512MB·0.1 CPU, `PORT=8080` 주입, `DATABASE_URL` 없음, 90초 안에 `live` 200 |
+| `image`: 응답 | 성공 | `node` 사용자, `ready` 503과 `DATABASE_UNAVAILABLE` |
+| `image`: 종료 | 성공 | `SIGTERM` 30초 안, 종료 코드 0 또는 143, OOM 없음 |
+
+**판단:** U10의 범위(타입 생성의 Linux·CI 실행, 생성 대상 API의 실제 이미지 빌드·실행)를 확인해 **해결**로 둔다. 타입 생성기는 web의 개발 의존성이라 이미지에서는 생성을 실행하지 않는다. 설정 읽기와 Dockerfile에는 호스팅 전용 분기가 없고, 실제 문제를 찾지 못해 코드와 설정은 바꾸지 않았다.
+
+**U10 밖의 미검증:**
+
+- 이미지 안에서 `API_DOCS_ENABLED=true`의 OpenAPI 문서·Swagger UI. 공개 환경은 끈다. Windows에서 운영 의존성을 재현해 200을 확인한 [기록](#2026-12-31-의존성-override-적용u8)만 있다.
+- CI 컨테이너에 주입한 변수는 `PORT`뿐이다. `CORS_ORIGINS`, `HSTS_MAX_AGE`, `DATABASE_URL` 주입은 Render의 [기존 확인](#2026-12-31-render-공개-환경-보안-검증)과 [계정 전환](#2027-01-01-db-계정-통합-전환)에 기대며 CI에서 반복하지 않는다.
+- 로그에 찍힌 기동 시간·메모리 값, 이미지에 생성기가 없는지의 직접 검사.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
@@ -864,7 +888,7 @@ GitHub 공개 API(읽기)와 Render·GitHub 공식 문서를 확인했다. **실
 | U7 | `erp_migrate`의 별도 보관·주입 방법 | — | **종료(2027-01-01).** 계정 통합으로 `erp_migrate`를 쓰지 않는다. 검증에 성공해 해결한 것이 아니다([기록](#2027-01-01-erp_migrate-검증-시도u7)) |
 | U8 | 의존성 취약점 18건(운영 0, 높음 0). [적용 기록](#2026-12-31-의존성-override-적용u8) | 남은 것은 Jest 계열 개발 도구에 한정된다 | 일부 해결. Jest 계열은 상위 패키지 수정 대기. Linux·CI·Docker 확인 필요 |
 | U9 | Render에서 클라이언트 IP를 안전하게 판별할 방법 | **확인됨:** 서로 다른 네트워크가 분 30회를 함께 쓴다(2026-12-31). 전달 구조는 한 번 관찰했고 Render의 보증은 없다 | 미해결. [권장 방안](09-operations.md#프록시-주소와-전달-헤더-검증)의 Render 답변, ADR·승인, 배포 후 위조 방어 검증이 필요하다. 로그인 구현·공개 전 해결(V6) |
-| U10 | API 타입 생성의 Linux·CI·실제 Docker 이미지 실행 | 로컬(Windows) 결과만 있다 | 미해결. PR의 CI에서 확인 |
+| U10 | API 타입 생성의 Linux·CI·실제 Docker 이미지 실행 | 타입 생성은 이미지 밖에서 한다 | **해결**(2027-01-01, [CI 기록](#2027-01-01-linuxdocker-통합-실행u10)). 이미지 안의 API 문서 화면은 미검증 |
 | U11 | 요청 본문·경로 매개변수가 있는 실제 API의 타입 생성 | 요청 본문의 런타임 검증이 없다. DTO 필드 일부의 누락은 생성 단계가 잡지 못한다 | **일부 확인.** 테스트 컨트롤러로 타입 생성·컴파일·경로 매개변수 검증을 확인했다([기록](#2027-01-01-요청경로오류-타입-계약u11u12)). 검증 방식 결정과 실제 업무 API 확인이 남았다 |
 | U12 | 오류 응답(problem+json)의 타입과 실행 중 응답 검증 없음 | `code`는 `string`이고 web은 응답을 실행 중에 검증하지 않는다 | **일부 해결.** 오류 타입 생성과 api 응답의 일치는 확인했다([기록](#2027-01-01-요청경로오류-타입-계약u11u12)). `code` 목록과 web의 실행 중 검증은 첫 업무 API에서 결정 |
 | U13 | `npm install`이 lockfile의 `chokidar` 항목을 지운다 | 의존성을 바꿀 때 관련 없는 lockfile 변경이 섞일 수 있다 | 미해결. 설치 후 diff 확인 |
