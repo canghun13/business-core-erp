@@ -966,11 +966,56 @@ Windows 11, Node 24.21.0, npm 11.19.0. DB에 접속하지 않았고, 저장소�
 - `npm ls`의 `chokidar` `invalid`는 별개다. `@angular-devkit/core` 22.3.0의 선택 peer `^6.0.0`과 상위의 5.0.0이 맞지 않아 이 항목과 관계없이 남고, `npm ls`는 오류 코드로 끝난다.
 - **미확인:** 항목을 뺀 lockfile의 Linux `npm ci`와 Docker 빌드. 그 변경의 PR CI에서 확인한다.
 
+### 2027-01-01, 백업 도구와 보관 정책 검토(U1)
+
+**공식 문서와 저장소 기록만 검토했다.** 설치, DB 접속, 덤프, 복원을 하지 않았고 인증정보를 읽지 않았다. 암호화·무결성은 [앞선 확인](#2027-01-01-백업복원-검토u1)을 쓴다.
+
+| 기준 | `mysqldump` 8.4 | Dumpling | `ticloud` export |
+| --- | --- | --- | --- |
+| Windows / Linux | 둘 다 | 문서의 배포본은 Linux만 | Windows 설치 문서는 확인하지 않음 |
+| 설치 | 필요 | 필요(TiUP) | 필요. 공개 미리보기 단계 |
+| 인증 | DB 계정. 프롬프트, 옵션 파일, `MYSQL_PWD`(문서가 비권장) | DB 계정. 문서에는 `-p <비밀번호>` 인자만 있음 | 콘솔 계정의 OAuth 로그인 또는 API 키(**새 토큰**) |
+| 권한 | 문서상 `--single-transaction --no-tablespaces`면 `LOCK TABLES`·`PROCESS` 불필요, `SELECT`로 가능 | `PROCESS`(전역)가 필수 목록에 있고 GC 연장에 `SET GLOBAL` | 필요한 프로젝트 역할의 설명 없음 |
+| 일관성 | 한 트랜잭션. TiDB에서의 동작은 설명 없음 | TiDB 스냅샷 | 서비스가 보장 |
+| 서버 인증서 검증 | `VERIFY_IDENTITY` | `--ca`, 호스트 이름 검증 설명 없음 | 해당 없음 |
+| 실패 감지 | 끝의 `-- Dump completed`. 종료 코드 설명은 읽은 문서에 없음 | `metadata` 파일 | 설명 없음. 결과는 2일 뒤 만료 |
+
+근거: [mysqldump](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html), [연결 옵션](https://dev.mysql.com/doc/refman/8.4/en/connection-options.html), [환경 변수](https://dev.mysql.com/doc/refman/8.4/en/environment-variables.html), [Dumpling](https://docs.pingcap.com/tidb/stable/dumpling-overview/), [TiDB 도구 배포본](https://docs.pingcap.com/tidb/stable/download-ecosystem-tools/), [ticloud auth](https://docs.pingcap.com/tidbcloud/ticloud-auth-login), [Export](https://docs.pingcap.com/tidbcloud/serverless-export/).
+
+**선정 이유(권장):** `mysqldump`만 Windows·Linux에서 같은 방식으로 실행되고, 새 토큰 없이 기존 `erp_dev`와 `dev.env`를 재사용하며, 문서상 전역 권한이 필요 없고, 결과가 MySQL 문법이다. Dumpling은 Windows 배포본, 비밀번호 인자, 전역 권한 때문에, `ticloud`는 새 인증과 미리보기 상태, 만료되는 결과 때문에 제외했다. **설치 없이 실행할 수 있는 공식 방식은 찾지 못했다.** 자체 덤프 스크립트는 만들지 않는다.
+
+**실행해야 알 수 있는 것(미검증):**
+
+- `mysqldump` 8.4와 TiDB의 호환. TiDB에 대한 설명은 읽은 MySQL 문서에 없고, TiDB의 `mysqldump` 안내 문서는 찾지 못했다.
+- `erp_dev`의 `SELECT`만으로 끝까지 실행되는지, 스키마가 모두 나오는지.
+- ZIP 배포본에 `mysqldump`가 들어 있는지, 가입 없이 받을 수 있는지, TiDB 공개 엔드포인트에 쓸 CA 파일.
+- `mysqldump`에서 `age`로의 파이프(앞선 확인은 파일 대상이었다).
+
+**복원 검증 방안:** 단일 DB 정책에서는 **지금 검증할 수 있는 복원 대상이 없다.**
+
+| 방법 | 확인되는 것 | 제약 |
+| --- | --- | --- |
+| 백업 때의 검사(완료 표시, 테이블, 행 수, 해시) | 파일이 온전함 | 적재되는지는 모름 |
+| 임시 새 Starter 인스턴스에 적재 후 삭제 | TiDB로의 복원 | 추가 DB 금지의 예외. 승인 필요. MySQL 호환은 모름 |
+| 로컬·CI의 MySQL에 적재 | MySQL 이전 호환 | 현재 정책이 금지. 바꾸려면 ADR |
+| 실제 서버 이전 때 적재 후 [대사](08-financial-integrity.md#8-원장-대사) | 실제 이전 | 필요한 때가 되어서야 확인 |
+
+**첫 마이그레이션:** `test` DB의 테이블은 0개였고([2026-12-30 관찰](#2026-12-30-tidb-연결tls권한-읽기-전용)) 그 뒤 저장소에 마이그레이션이 없다. 지금 상태는 다시 조회하지 않았다. 첫 적용 전의 백업은 지킬 데이터보다 **도구를 처음 검증하는 의미**가 크다.
+
+**사용자 결정 필요:**
+
+1. `mysqldump` 설치 승인(집·회사 PC)과 [권장안](09-operations.md#논리-백업-권장안-미확정)의 채택.
+2. `MYSQL_PWD` 사용. MySQL 문서는 매우 안전하지 않다고 경고한다. 대안은 실행 때마다 직접 입력(비밀번호를 사람이 열어 봐야 함) 또는 평문 옵션 파일이며 둘 다 권장하지 않는다.
+3. 보관 개수·기간과 PC 사이 전달 방법.
+4. 임시 인스턴스를 쓴 복원 검증을 한 번 할지, 그 시점.
+
+**판단:** 백업과 복원을 실행하지 않았으므로 **U1은 미해결**이다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
-| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. 덤프 도구·실행, 복원 대상 결정이 남음 |
+| U1 | 백업 복원 검증. 단일 DB 정책에서 복원 연습 대상이 없다 | 백업으로 복구할 수 있는지 알 수 없다. 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**([검토](#2027-01-01-백업복원-검토u1)). 암호화·무결성만 더미 파일로 확인. [도구·보관 권장안](#2027-01-01-백업-도구와-보관-정책-검토u1)은 승인 전이며 덤프 실행, 복원 검증이 남음 |
 | U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
