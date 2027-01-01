@@ -412,15 +412,18 @@ DB까지 옮길 때는 [9절](#9-서버-이전)의 순서를 따른다.
 
 1. `sops exec-env`로 `DATABASE_URL`을 주입한 Node 실행 스크립트(승인 후 작성)가 `mysqldump`를 띄운다. 비밀번호는 **자식 프로세스의 `MYSQL_PWD`**로만 넘기고, 자식 환경에서 `DATABASE_URL`은 지운다(`age`에는 둘 다 넘기지 않는다). 명령 인자와 옵션 파일에 쓰지 않는다. 호스트와 계정 이름은 명령 인자에 보인다.
 2. 옵션: `--ssl-mode=VERIFY_IDENTITY --ssl-ca=<CA 파일> --single-transaction --no-tablespaces --skip-lock-tables --skip-triggers --set-gtid-purged=OFF`, 대상은 논리 DB 하나. `--force`는 쓰지 않는다.
-3. 출력은 파일로 쓰지 않고 `age`의 표준 입력으로 바로 넘겨 암호화한다(두 PC의 공개키). PowerShell 파이프나 `>`를 거치지 않는다.
-4. 성공 조건은 **두 프로세스의 종료 코드 0**, 복호화 결과의 마지막 `-- Dump completed`, 테이블별 `CREATE TABLE`의 존재, 쓰기를 멈춘 상태에서 센 행 수와의 일치다. 하나라도 어긋나면 파일을 지우고 실패로 남긴다.
-5. 덤프 중에는 DDL을 실행하지 않는다.
+3. 출력은 파일로 쓰지 않고 **Node 스크립트가 `age`의 표준 입력으로 바로 잇는다**(두 PC의 공개키). 셸의 파이프나 `>`를 거치지 않는다. 지나가는 평문의 SHA-256과 끝부분을 스크립트가 계산한다.
+4. `age`는 `<이름>.age.partial`에 쓴다. **두 프로세스의 종료 코드 0, 파이프 오류 없음, 마지막 줄 `-- Dump completed`**일 때만 최종 이름으로 바꾸고, 아니면 지운다. 덤프가 실패해도 `age`는 0으로 끝나므로 `age`의 결과만 보지 않는다. 같은 이름의 백업은 덮어쓰지 않고, 남은 `.partial`은 백업으로 취급하지 않는다.
+5. 이어서 복호화 결과의 SHA-256을 대조하고, 테이블별 `CREATE TABLE`과 행 수(쓰기를 멈춘 상태에서 센 값)를 확인한다.
+6. 덤프 중에는 DDL을 실행하지 않는다.
 
 범위는 논리 DB의 테이블 스키마와 데이터(마이그레이션 기록 테이블 포함)다. 계정·권한·환경 변수는 들어가지 않는다.
 
 #### mysqldump 받는 법
 
-로그인 없이 `https://dev.mysql.com/get/Downloads/MySQL-8.4/<파일>`에서 받는다. 아래 버전은 2027-01-01 확인값이며 받을 때 [다운로드 페이지](https://dev.mysql.com/downloads/mysql/8.4.html)의 MD5와 대조한다.
+로그인 없이 `https://dev.mysql.com/get/Downloads/MySQL-8.4/<파일>`에서 받는다. **받기·압축 해제·실행은 아직 승인하지 않았다.** 아래 버전은 2027-01-01 확인값이다.
+
+받은 파일은 풀기 전에 [GPG 서명](https://dev.mysql.com/doc/refman/8.4/en/checking-gpg-signature.html)을 확인한다. 다운로드 페이지에서 `<파일>.asc`와 MySQL 공개키를 받아 `gpg --verify <파일>.asc <파일>`을 실행하고, 서명 키의 지문이 `BCA4 3417 C3B4 85DD 128E  C6D4 B7B3 B788 A8D3 785C`인지 본다. MD5 대조는 손상 확인용이며 서명을 대신하지 않는다. `gpg`는 Git for Windows와 Linux에 있는 것을 쓰고, 개인 키링을 바꾸지 않게 임시 `--homedir`을 지정한다.
 
 | OS | 파일 | 받는 크기 | 꺼내 쓰는 파일 |
 | --- | --- | --- | --- |
