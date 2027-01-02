@@ -31,6 +31,17 @@ export function problemBody(
   };
 }
 
+/** Retry-After를 알려야 하는 429·503. 정상적인 거절이라 서버 오류로 기록하지 않는다. */
+export class RetryableException extends HttpException {
+  constructor(
+    status: 429 | 503,
+    code: string,
+    readonly retryAfterSeconds: number,
+  ) {
+    super({ code }, status);
+  }
+}
+
 /** field와 code가 문자열인 항목의 두 값만 옮긴다. 입력값이나 메시지는 응답에 넣지 않는다. */
 function fieldErrors(errors: unknown): ProblemFieldError[] {
   if (!Array.isArray(errors)) return [];
@@ -57,16 +68,17 @@ export class ProblemFilter implements ExceptionFilter {
       fieldErrors(detail.errors),
     );
     const { traceId, code } = problem;
-    if (status >= 500) {
+    const retryable = exception instanceof RetryableException ? exception : null;
+    if (status >= 500 && !retryable) {
       this.logger.error(
         { traceId, code },
         exception instanceof Error ? exception.stack : undefined,
       );
     }
 
-    host
-      .switchToHttp()
-      .getResponse<Reply>()
+    const reply = host.switchToHttp().getResponse<Reply>();
+    if (retryable) reply.header('retry-after', String(retryable.retryAfterSeconds));
+    reply
       .status(status)
       .header('content-type', 'application/problem+json; charset=utf-8')
       .send(problem);

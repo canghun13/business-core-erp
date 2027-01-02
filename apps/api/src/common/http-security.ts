@@ -1,8 +1,15 @@
-// 보안 헤더와 IP별 요청 제한. 근거는 docs/architecture/04-security-and-access.md 11절.
+// 보안 헤더와 요청 제한. 근거는 docs/architecture/04-security-and-access.md 11절.
 import { isIPv4, isIPv6 } from 'node:net';
+import type { AuthConfig } from './auth/config.js';
+import { bearerToken, verifyAccessToken } from './auth/jwt.js';
+import { routeBucket } from './auth/routes.js';
 import { problemBody } from './problem.filter.js';
 
 const WINDOW_MS = 60_000;
+// 인증이 켜진 경우의 묶음별 분당 한도(11의 8절). 그 밖의 익명 요청은 RATE_LIMIT_PER_MINUTE.
+export const USER_LIMIT = 120;
+export const SESSION_LIMIT = 120;
+export const PASSWORD_LIMIT = 20;
 // 주소를 바꿔 가며 요청해도 메모리가 늘지 않게 한다. 넘치는 주소는 한 칸을 함께 쓴다.
 const MAX_KEYS = 10_000;
 
@@ -63,6 +70,7 @@ export interface GuardRequest {
   url: string;
   method: string;
   ip: string;
+  headers: { authorization?: string };
 }
 
 /** HTTP/1과 HTTP/2 응답에 공통인 부분. */
@@ -72,18 +80,45 @@ export interface GuardResponse {
   end(body: string): unknown;
 }
 
-export function sendProblem(response: GuardResponse, status: number): void {
+export function sendProblem(response: GuardResponse, status: number, code?: string): void {
   response.statusCode = status;
   response.setHeader('content-type', 'application/problem+json; charset=utf-8');
-  response.end(JSON.stringify(problemBody(status)));
+  response.end(JSON.stringify(problemBody(status, code)));
 }
 
 /** 모든 응답에 헤더를 붙이고, 제한을 넘은 요청은 여기서 429로 끝낸다. */
-export function createRequestGuard(limit: number, hstsMaxAge: number | null = null) {
-  const hit = createRateLimiter(limit);
+export function createRequestGuard(
+  limit: number,
+  hstsMaxAge: number | null = null,
+  auth: AuthConfig | null = null,
+) {
+  const anonymous = createRateLimiter(limit);
+  const users = createRateLimiter(USER_LIMIT);
+  const sessions = createRateLimiter(SESSION_LIMIT);
+  const passwords = createRateLimiter(PASSWORD_LIMIT);
 
-  /** 응답을 보냈으면 true. */
-  return (request: GuardRequest, response: GuardResponse): boolean => {
+  /**
+   * 경로를 먼저 본다. 비밀번호·세션 경로는 access token이 있어도 그 묶음으로 센다.
+   * 그 밖에는 서명이 유효한 토큰이면 사용자(sub), 아니면 접속 주소로 센다.
+   */
+  function hit(request: GuardRequest, route: string): number {
+    const address = () => rateLimitKey(request.ip);
+    if (!auth) return anonymous(address());
+    const bucket = routeBucket(route);
+    if (bucket === 'password') return passwords(address());
+    if (bucket === 'session') return sessions(address());
+    const token = bearerToken(request.headers.authorization);
+    if (token) {
+      // 테넌트 API는 erp-api, 플랫폼 API는 erp-platform 토큰만 사용자로 센다.
+      const audience = route.startsWith('/api/v1/platform/') ? 'erp-platform' : 'erp-api';
+      const result = verifyAccessToken(auth, audience, token);
+      if (result.ok) return users(`${audience}:${result.claims.sub}`);
+    }
+    return anonymous(address());
+  }
+
+  /** 응답을 보냈으면 true. route는 라우터가 매칭한 경로이며 없으면 빈 문자열. */
+  return (request: GuardRequest, response: GuardResponse, route = ''): boolean => {
     const path = request.url.split('?', 1)[0] ?? '';
     const docs = path === '/api/docs' || path.startsWith('/api/docs/');
     response.setHeader('x-content-type-options', 'nosniff');
@@ -100,7 +135,7 @@ export function createRequestGuard(limit: number, hstsMaxAge: number | null = nu
     if (path === '/health/live' && (request.method === 'GET' || request.method === 'HEAD')) {
       return false;
     }
-    const retryAfter = hit(rateLimitKey(request.ip));
+    const retryAfter = hit(request, route);
     if (retryAfter === 0) return false;
     response.setHeader('retry-after', String(retryAfter));
     sendProblem(response, 429);

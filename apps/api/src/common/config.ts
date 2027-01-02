@@ -1,3 +1,5 @@
+import { loadAuthConfig, type AuthConfig } from './auth/config.js';
+
 export interface AppConfig {
   port: number;
   corsOrigins: string[];
@@ -7,6 +9,8 @@ export interface AppConfig {
   /** Strict-Transport-Security의 max-age(초). null이면 헤더를 붙이지 않는다. */
   hstsMaxAge: number | null;
   database: DatabaseConfig | null;
+  /** null이면 인증 경로는 404다. */
+  auth: AuthConfig | null;
 }
 
 export interface DatabaseConfig {
@@ -55,12 +59,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     .map((origin) => origin.trim())
     .filter(Boolean);
   if (corsOrigins.includes('*')) throw new Error('CORS_ORIGINS must list exact origins');
+  const trustProxy = proxyList(env.TRUST_PROXY);
 
   return {
     port: positiveInt('PORT', env.PORT, 3000),
     corsOrigins,
     apiDocsEnabled: env.API_DOCS_ENABLED === 'true',
-    trustProxy: proxyList(env.TRUST_PROXY),
+    trustProxy,
     rateLimitPerMinute: positiveInt('RATE_LIMIT_PER_MINUTE', env.RATE_LIMIT_PER_MINUTE, 30),
     hstsMaxAge: hstsMaxAge(env.HSTS_MAX_AGE),
     database: env.DATABASE_URL
@@ -71,5 +76,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           allowPublicKeyRetrieval: env.DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true',
         }
       : null,
+    auth: loadAuthConfig(env, corsOrigins, trustProxy),
   };
 }

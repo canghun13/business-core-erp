@@ -230,10 +230,11 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
 ---------------------------
 상세 상태: docs/architecture/10 2-2절.
 
-인증 상세 설계 완료 (docs/architecture/11-identity-design.md, 미구현)
+인증 상세 설계 완료 (docs/architecture/11-identity-design.md)
+1단계 공통 기반만 구현 (DB 없음). 인증 API·세션·스키마는 미구현
     ADR-0003  채택: Partitioned refresh 쿠키, 미지원 브라우저는 재로그인
-    U2        설계 확정 (실행 환경 구속). 구현 후 확인
-    U28       설계 확정 (계정 단위 점진 지연). 구현 후 확인
+    U2        일부 구현 (환경별 토큰 거부). 세션 환경 확인은 구현 후
+    U28       지연 계산 구현. 로그인 API 연결 후 확인
 
 미해결
     U9        Render에서 로그인 전 요청의 사용자 구분 (U17은 U9로 통합).
