@@ -1,6 +1,6 @@
 # 11. 인증(Identity) 상세 설계
 
-상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)를 구현했고, 2단계(스키마)는 [적용하고 확인했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 3단계는 [로그인·세션 발급](10-verification-plan.md#2027-01-02-로그인세션-발급-구현)만 구현했고 나머지는 미구현이다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 구현하지 않은 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
+상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)를 구현했고, 2단계(스키마)는 [적용하고 확인했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 3단계는 [로그인](10-verification-plan.md#2027-01-02-로그인세션-발급-구현)과 [갱신·로그아웃·`me`](10-verification-plan.md#2027-01-02-갱신로그아웃me-구현)를 구현했고 운영자 CLI가 남았다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 구현하지 않은 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
 
 ## 1. 범위와 모듈
 
@@ -403,7 +403,7 @@
 | 400 | `VALIDATION_FAILED` | 형식, 알 수 없는 필드 |
 | 401 | `INVALID_CREDENTIALS` | 없는 계정, 틀린 비밀번호, 비활성 계정(구분 없음) |
 | 401 | `UNAUTHENTICATED`, `TOKEN_EXPIRED` | Bearer 없음·위조, 만료 |
-| 401 | `SESSION_EXPIRED` | 갱신 불가(없음, 만료, 폐기, 재사용, 다른 환경). 쿠키 삭제 |
+| 401 | `SESSION_EXPIRED` | 갱신 불가(없음, 만료, 폐기, 재사용, 다른 환경): 쿠키 삭제. 같은 세션의 Bearer 요청: 쿠키는 건드리지 않음 |
 | 401 | `REFRESH_CONFLICT` | 10초 이내 중복 갱신. 쿠키 유지 |
 | 403 | `CSRF_REJECTED`, `FORBIDDEN`, `NO_ACTIVE_MEMBERSHIP`, `DEMO_RESTRICTED` | |
 | 404 | `NOT_FOUND` | 범위 밖 자원, 무효·만료·사용한 초대·재설정 토큰 |
@@ -492,6 +492,30 @@
 - DB에 연결할 수 없거나 시간이 넘으면 503 `DATABASE_UNAVAILABLE`이다. 그 밖의 DB 오류는 오류 코드만 남긴다.
 - 계정별로 확인 중인 요청 수를 센다. 지연이 시작되기까지 남은 실패 수만큼만 동시에 확인하고, 지연이 끝난 뒤에는 한 번에 하나다. 넘는 요청은 429 `LOGIN_THROTTLED`, `Retry-After: 1`이며 횟수에 넣지 않는다.
 - `@Public()` 선언은 붙였으나 선언이 없으면 거부하는 가드는 5단계다.
+
+### 3단계 중 갱신·로그아웃·`me`(2027-01-02)
+
+`POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`와 [매 요청 검증](#매-요청-검증)을 구현하고 단위·HTTP 시험과 TiDB 통합 시험으로 확인했다([기록](10-verification-plan.md#2027-01-02-갱신로그아웃me-구현)). **운영자 CLI와 web 화면은 미구현**이다.
+
+| 위치 | 내용 |
+| --- | --- |
+| [auth.guard.ts](../../apps/api/src/identity/auth.guard.ts) | 선언 없는 핸들러 거부, JWT, 세션·환경·계정, 토큰 테넌트의 멤버십 |
+| [permission.guard.ts](../../apps/api/src/access/permission.guard.ts) | `@RequirePermission`, 경로의 `companyId` 범위(404)·권한(403) |
+| [access.service.ts](../../apps/api/src/access/access.service.ts) | 배정·역할 권한에서 유효 권한 계산 |
+| [session.service.ts](../../apps/api/src/identity/session.service.ts) | 회전, 재사용 탐지, 로그아웃, `me` |
+
+권한 가드는 [구현 순서](#12-구현-순서와-완료-기준) 5단계의 일부를 먼저 만든 것이다. 역할·배정·기업 API는 없고 `@RequirePermission`을 쓰는 실제 엔드포인트도 아직 없다.
+
+설계에 없어 구현에서 정한 것:
+
+- 갱신의 판정 순서는 세션(환경·폐기·만료)·계정 → 요청한 `tenantId` → 회전 여부 → 멤버십 유무다. 멤버십이 하나도 없으면 회전하지 않고 403 `NO_ACTIVE_MEMBERSHIP`이며 쿠키를 남긴다.
+- `tenantId`가 없으면 하나뿐인 테넌트, 아니면 아직 활성인 마지막 테넌트, 그 밖에는 `null`이다.
+- 유휴 만료는 절대 만료를 넘기지 않는다.
+- Bearer 요청에서 세션이 폐기·만료·다른 환경이면 401 `SESSION_EXPIRED`, 토큰 테넌트의 멤버십이 비활성이면 403 `NO_ACTIVE_MEMBERSHIP`이다.
+- 로그아웃은 세션을 폐기한다. 토큰 행은 지우지 않으며 폐기된 세션의 토큰은 모두 거부한다. 다른 환경의 세션은 바꾸지 않는다. DB를 쓸 수 없으면 503이고 쿠키를 남긴다.
+- `companyId`가 없는 경로의 권한은 `TENANT` 범위 배정만 인정한다.
+- `me`는 `user`, `tenant`, `companies`(활성, 100개까지), `permissions.tenant`, `permissions.companies`를 돌려준다.
+- `DEMO` 계정의 세션은 시연 로그인(7단계) 전까지 거부한다.
 
 ### 공개 로그인 차단(U9)
 

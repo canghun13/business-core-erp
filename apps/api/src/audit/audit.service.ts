@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import type { Db } from '../common/database.js';
 
 export interface AuthEventInput {
-  type: 'LOGIN_SUCCEEDED' | 'LOGIN_THROTTLED' | 'SESSION_REVOKED';
+  type: 'LOGIN_SUCCEEDED' | 'LOGIN_THROTTLED' | 'LOGGED_OUT' | 'SESSION_REVOKED';
   environment: string;
   userId?: string;
   tenantId?: string | null;

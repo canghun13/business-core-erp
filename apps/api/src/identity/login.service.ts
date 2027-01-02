@@ -1,4 +1,4 @@
-// 로그인과 세션 발급(11의 4·8·9절). 갱신·로그아웃은 아직 없다.
+// 로그인과 세션 발급(11의 4·8·9절).
 import { randomUUIDv7 } from 'node:crypto';
 import {
   ForbiddenException,
@@ -6,36 +6,29 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   UnauthorizedException,
-  HttpException,
 } from '@nestjs/common';
 import { AuditService, type AuthEventInput } from '../audit/audit.service.js';
 import { generateRefreshToken, hashToken } from '../common/auth/cookie.js';
-import { ACCESS_TOKEN_SECONDS, issueAccessToken } from '../common/auth/jwt.js';
 import type { createLoginThrottle } from '../common/auth/login-throttle.js';
 import type { createPasswordHasher } from '../common/auth/password.js';
 import type { AppConfig } from '../common/config.js';
-import { APP_CONFIG, classifyDbError } from '../common/database.js';
+import { APP_CONFIG } from '../common/database.js';
+import { sanitizeDbErrors } from '../common/db-errors.js';
 import { RetryableException } from '../common/problem.filter.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { IdentityRepository } from './identity.repository.js';
+import {
+  idleMinutes,
+  SESSION_ABSOLUTE_SECONDS,
+  sessionResponse,
+  type Session,
+} from './session-response.js';
 
 export const PASSWORD_HASHER = Symbol('PASSWORD_HASHER');
 export const LOGIN_THROTTLE = Symbol('LOGIN_THROTTLE');
 
-export const SESSION_IDLE_MINUTES = 24 * 60;
-export const SESSION_ABSOLUTE_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_ACTIVE_SESSIONS = 10;
-const MIN_IDLE_MINUTES = 30;
-
-export interface Session {
-  accessToken: string;
-  expiresIn: number;
-  user: { id: string; displayName: string; kind: 'NORMAL' | 'DEMO' };
-  tenantId: string | null;
-  memberships: { tenantId: string; tenantName: string }[];
-}
 
 const invalidCredentials = () => new UnauthorizedException({ code: 'INVALID_CREDENTIALS' });
 
@@ -66,7 +59,7 @@ export class LoginService {
     const wait = this.throttle.attempt(email);
     if (wait > 0) throw new RetryableException(429, 'LOGIN_THROTTLED', wait);
 
-    return this.guard(async () => {
+    return sanitizeDbErrors(this.logger, async () => {
       const { user, stored, needsRehash } = await this.verifyCredentials(
         email,
         password,
@@ -94,15 +87,6 @@ export class LoginService {
           const last = await this.repository.lastTenantId(tx, user.id);
           tenantId = found.some((m) => m.tenantId === last) ? last : null;
         }
-        // 여러 테넌트에 속하면 가장 엄격한 유휴 시간을 쓴다.
-        const idle = Math.max(
-          MIN_IDLE_MINUTES,
-          Math.min(
-            SESSION_IDLE_MINUTES,
-            ...found.map((m) => m.sessionIdleMinutes ?? SESSION_IDLE_MINUTES),
-          ),
-        );
-
         const now = new Date();
         const revoked = await this.repository.revokeOldSessions(
           tx,
@@ -118,7 +102,7 @@ export class LoginService {
           lastTenantId: tenantId,
           userAgent: userAgent ? [...userAgent].slice(0, 255).join('') : null,
           now,
-          idleExpiresAt: new Date(now.getTime() + idle * 60_000),
+          idleExpiresAt: new Date(now.getTime() + idleMinutes(found) * 60_000),
           absoluteExpiresAt: new Date(now.getTime() + SESSION_ABSOLUTE_SECONDS * 1000),
           tokenId: randomUUIDv7(),
           tokenHash: hashToken(refreshToken),
@@ -141,17 +125,13 @@ export class LoginService {
       return {
         refreshToken,
         maxAge: SESSION_ABSOLUTE_SECONDS,
-        session: {
-          accessToken: issueAccessToken(auth, 'erp-api', {
-            sub: user.id,
-            sid: sessionId,
-            tid: tenantId ?? undefined,
-          }),
-          expiresIn: ACCESS_TOKEN_SECONDS,
-          user: { id: user.id, displayName: user.displayName, kind: user.kind },
+        session: sessionResponse(
+          auth,
+          { id: user.id, displayName: user.displayName, kind: user.kind },
+          sessionId,
           tenantId,
-          memberships: found.map(({ tenantId: id, tenantName }) => ({ tenantId: id, tenantName })),
-        },
+          found,
+        ),
       };
     });
   }
@@ -186,23 +166,6 @@ export class LoginService {
       );
     } catch {
       this.logger.warn('로그인 지연 이벤트를 기록하지 못했습니다.');
-    }
-  }
-
-  /** DB 오류의 메시지는 질의 값이나 접속 정보를 담을 수 있어 코드만 남긴다. */
-  private async guard<T>(work: () => Promise<T>): Promise<T> {
-    try {
-      return await work();
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      const code = (error as { code?: string }).code ?? 'unknown';
-      if (classifyDbError(error) === 'NETWORK' || code === 'P2024' || code === 'P2028') {
-        this.logger.warn({ code });
-        throw new ServiceUnavailableException({ code: 'DATABASE_UNAVAILABLE' });
-      }
-      // 원래 오류를 cause로 붙이면 로그에 나온다.
-      // eslint-disable-next-line preserve-caught-error
-      throw new Error(`로그인 DB 오류 code=${code}`);
     }
   }
 }
