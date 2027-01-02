@@ -1868,12 +1868,78 @@ Push-Location apps/api; npx prisma generate --schema test/v2-trial/schema.prisma
 
 **잔여 위험·미검증:** ADR-0014를 강제하는 공용 함수·lint는 업무 모듈 전까지 없다. 직접 SQL의 교차 접근 시험은 해당 코드가 생길 때 둔다. MySQL 실제 동작, 다른 `DECIMAL` 자릿수, 범위를 넘는 `CAST`, Render에서의 성능, 실제 마이그레이션의 콜레이션 수동 수정 누락(자동 검사 없음), Prisma 8, 적용 도중 중단·잠금 대기 초과, [U27](#2-2-미해결-사항). 순서상 다음은 V4이며 V1·V2·V4가 업무 모듈의 선행 조건이다.
 
+### 2027-01-02, V4 인증·쿠키 로컬 검증(DB 접속·배포 없음)
+
+**방법:** `e2e/v4/probe.mjs`(`npm run build` 뒤 `node e2e/v4/probe.mjs`). 빌드한 API의 실제 CORS·보안 헤더·요청 제한과 web의 [CSP](../../apps/web/src/shared/csp.ts)를 그대로 쓴다. 인증 API는 아직 없으므로 로그인·갱신·로그아웃은 [04](04-security-and-access.md#4-토큰)의 설계를 따른 **메모리 시험 경로**다. web `https://localhost`, api `https://127.0.0.1`은 서로 다른 site이고 인증서는 실행마다 만드는 자체 서명이다. Windows 11, Node 24.21.0, Playwright 1.66.1, Chrome 159.0.8154.113, Edge 159.0.4402.78, 번들 Chromium 161.0.8219.4. 새 설치는 없다.
+
+**제3자 쿠키 차단 조건:** 새 프로필의 `profile.cookie_controls_mode: 1`. Chrome·Edge는 대조군(`Partitioned` 없는 `None`)이 갱신에 실패해 차단이 적용됐음을 확인했다. 번들 Chromium은 대조군이 성공해 **적용되지 않았으므로 차단 결과의 근거에서 뺀다**. 처음 쓴 `--test-third-party-cookie-phaseout` 플래그도 효과가 없었다.
+
+로그인 → 갱신 → 새로고침 후 갱신 → 로그아웃 → 갱신(`refresh` 쿠키: `Secure; HttpOnly; Path=/api/v1/auth`):
+
+| 쿠키 | 허용(3종) | 3P 차단(Chrome·Edge) |
+| --- | --- | --- |
+| `SameSite=None; Partitioned` | 유지 | **유지** |
+| `SameSite=None` | 유지 | 갱신 401 |
+| `SameSite=Lax`·`Strict` | 갱신 401 | 갱신 401 |
+
+모든 경우 CSP 위반 0건이다. `Lax`·`Strict`의 실패는 두 주소가 교차 사이트로 취급됐음을 뜻한다.
+
+**공격·회전(시험 경로, Chrome·Edge·Chromium):**
+
+| 시나리오 | 결과 |
+| --- | --- |
+| 허용되지 않은 origin(API와 같은 site, 다른 site)의 `fetch` | 브라우저가 preflight에서 차단 |
+| 같은 origin들의 폼 `POST` 로그아웃 | 서버에 도달, `Origin`·`X-Requested-With` 검사로 403, 세션 유지. `Partitioned` 없는 `None`은 **쿠키가 함께 도착** |
+| 두 탭 동시 갱신, Web Locks | 200·200 |
+| 두 탭 동시 갱신, 잠금 없음 | 200·401(유예 거절, 계열 유지), 이어진 갱신 200 |
+| 유예 시간 뒤 이전 토큰 재사용 | 401, 계열 폐기, 정상 사용자도 401 |
+
+시험의 유예 시간은 0.4초, 갱신 응답 지연은 0.15초다.
+
+**확인한 사실:** API(Nest Fastify 어댑터)는 `application/x-www-form-urlencoded` 본문을 이미 받는다. preflight 없는 폼 전송이 핸들러까지 오므로 CORS만으로는 CSRF를 막지 못한다. 로그인에도 같은 검사가 필요해 [04](04-security-and-access.md#7-csrf)에 반영했다.
+
+**문서 확인(실측 아님, 2027-01-02):**
+
+- `Partitioned` 지원: Chrome 114, Firefox 141, Safari 26.2(18.4에서 추가, 18.5에서 제거). iOS는 Safari를 따른다([MDN 호환 데이터](https://raw.githubusercontent.com/mdn/browser-compat-data/main/http/headers/Set-Cookie.json)).
+- Safari는 제3자 쿠키를 기본으로 모두 차단한다([WebKit](https://webkit.org/tracking-prevention/)). 이 문서에는 `Partitioned` 예외 설명이 없다.
+- Firefox는 103부터 제3자 저장소를 기본으로 분할한다([MDN](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning)).
+- Render 문서(개요, web services, inbound IP rules)에서 클라이언트 IP 전달 헤더의 보증은 **찾지 못했다**.
+
+**판정: V4 미통과.** 첫 후보 `SameSite=None; Secure; HttpOnly; Partitioned`는 Chrome·Edge 로컬 조건에서 기준을 만족했다. [ADR-0003](../adr/0003-auth-tokens-cross-site.md)은 "제안"으로 둔다.
+
+**미검증:**
+
+- Firefox, Safari(macOS·iOS), 모바일 브라우저. 이 PC에 Firefox·WebKit이 없고 설치하지 않았다.
+- 실제 Pages ↔ Render 도메인. 시험 경로를 운영에 배포해야 하므로 승인 사항이다.
+- DB 기반 회전(조건부 갱신, 동시 트랜잭션), 실제 인증 구현.
+
+**검토(제안, 채택·구현 전):**
+
+- 브라우저: 첫 후보를 유지한다. 쿠키를 보내지 않는 브라우저는 재로그인한다(추가 비용 없음, 서버를 같은 site로 옮기면 `SameSite=Strict`로 설정만 바꿈). Safari 26.2 미만(18.4 제외)은 재로그인을 예상한다. iOS에서 불편하면 동일 origin 구성을 다시 검토한다.
+- U2: 세션에 발급 환경을 저장하고 갱신·요청에서 현재 환경과 같은지 확인한다. 환경별 JWT 키만으로는 DB에 저장한 refresh token을 구분하지 못한다. 세션 스키마와 함께 확정한다.
+- U9: [09의 관문](09-operations.md#프록시-주소와-전달-헤더-검증)(Render 답변, ADR·승인, 위조 방어 검증)을 유지하고 전달 헤더를 읽지 않는다.
+- 로그인 제한: 계정 식별자 단위 제한은 IP 판별 없이 적용할 수 있다. 계정 잠금은 타인이 막을 수 있으므로 지연 증가를 쓰고, 존재하지 않는 계정도 같게 처리한다. 비밀번호 해시의 동시 실행 수를 제한한다. Render에서 전체 사용자가 분 30회를 함께 쓰는 문제는 U9가 해결될 때까지 남는다.
+
+### 2027-01-02, V4 공개 환경 시험 준비(DB 접속·배포 없음)
+
+실제 Pages ↔ Render와 여러 브라우저에서 확인하기 위한 **임시** 경로와 화면을 만들었다. 배포하지 않았다. 범위·절차·위험·제거 방법은 `e2e/v4/README.md`에 있다.
+
+| 항목 | 내용 |
+| --- | --- |
+| api | `POST /api/v1/v4-probe/{login,refresh,replay,logout}`(`apps/api/src/v4-probe`). 2027-01-16T00:00Z부터 404 |
+| web | `/v4-probe` 화면(`apps/web/src/v4-probe`) |
+| 분리 | 계정·JWT·DB 없음. 별도 쿠키 이름과 Path, 메모리 세션(최대 20개, 30분, 회전 50회) |
+| 정책 | 기존 CORS·CSP·HSTS·요청 제한을 그대로 적용. Origin 정확 일치와 `X-Requested-With`를 본문을 읽기 전에 검사 |
+| 계약 예외 | 임시 경로라 OpenAPI와 `ApiEndpoints`에 넣지 않는다 |
+
+**로컬 확인:** 공개 빌드 설정의 web과 빌드한 API를 HTTPS 교차 사이트로 띄워(`node e2e/v4/page.mjs`, 요청 제한은 분 30회) Chrome·Edge의 허용·차단에서 화면의 자동 실행, 새로고침, 로컬 파일 폼 전송 403, CSP 위반 0, 휴대폰 너비를 확인했다. 차단에서 `Partitioned` 쿠키는 새로고침 후 갱신 200, 대조군은 `no_cookie`였다. **V4 판정은 바뀌지 않는다(미통과).** U2·U9와 로그인 제한 제안은 그대로다.
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
 | U1 | 백업 복원 검증. 단일 DB 정책에서 업무 데이터가 생기면 복원 연습 대상이 없다 | 두 번째 PC에서 백업을 열 수 있는지 알 수 없다. 업무 스키마의 복원은 확인하지 않았으므로 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**. 시험 백업(4개 테이블 14행)의 [실제 복원·대조·제약·동시 쓰기](#2027-01-02-u1-실제-복원과-동시-쓰기-검증)를 확인했다. 남음: 회사 PC의 사본·복호화. 미확인: 업무 스키마, 큰 데이터, GC 보존을 넘는 덤프, MySQL 적재, 계정까지 만드는 새 서버 복원, 적재 실패의 실제 복구, 회사 PC와 Linux의 실제 백업([Linux CI의 더미 시험은 통과](#2027-01-02-v2-잔여-검증-준비db-접속-없음)) |
-| U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정 |
+| U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | 인증 상세 설계에서 확정. [제안](#2027-01-02-v4-인증쿠키-로컬-검증db-접속배포-없음): 세션에 발급 환경 저장 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 일부 확인. 집 PC에서만 암호화 파일 주입·DB 테스트·앱 기동을 확인했다([기록](#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)). 환경 변수 우선순위는 Windows에서 더미 값으로 확인했다([기록](#2027-01-01-주입한-환경-변수와-env의-우선순위u5)). 회사 PC(root `.env` 제거 포함)와 Linux는 미검증 |
