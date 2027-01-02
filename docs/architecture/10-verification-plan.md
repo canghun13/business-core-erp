@@ -2048,12 +2048,67 @@ Push-Location apps/api; npx prisma generate --schema test/v2-trial/schema.prisma
 
 확인하지 않은 것: Linux·회사 PC의 이번 변경(CI는 PR에서 실행), 공개 환경, 브라우저, TiDB.
 
+### 2027-01-02, 첫 업무 마이그레이션 작성(DB 미적용)
+
+브랜치 `feature/identity-schema`, 집 PC. **DB에 접속하지 않았고 백업, 적용, 데이터 변경을 하지 않았다.** 인증정보를 쓰지 않았다.
+
+- 대상: [20270102120000_identity_base](../../apps/api/prisma/migrations/20270102120000_identity_base/migration.sql). [11의 10절](11-identity-design.md#10-데이터-모델) 테이블 18개, 외래키 21개.
+- 생성: `prisma migrate diff --from-empty --to-schema`(Prisma 7.10.1). 손으로 고친 것은 collation을 `utf8mb4_bin`으로 바꾼 것뿐이다.
+- 내용: `CREATE TABLE`과 `ADD CONSTRAINT … FOREIGN KEY`(모두 `RESTRICT`)만 있다. `DROP`, `TRUNCATE`, 기존 열 변경, 데이터 변경은 없다.
+
+| 확인 | 결과 |
+| --- | --- |
+| `prisma validate`, `generate` | 통과 |
+| [migrations.spec.ts](../../apps/api/test/migrations.spec.ts) | 11개 통과: 테이블 목록, 문장 종류, LF, collation, ID·해시 타입, 평문 비밀값 열 없음, 테넌트 PK·UNIQUE·FK, FK 인덱스, 중복 인덱스, 스키마와 SQL 일치 |
+| `npm run check` | 통과(API 180개, web 15개) |
+| U27 | [prisma/orm #30763](https://github.com/prisma/orm/issues/30763)은 2027-01-02에 열려 있다(마지막 활동 2026-12-23, 수정 PR·수정 버전 없음). npm `latest`는 8.0.2(동작 미확인), 저장소는 7.10.1. [인증 중계](../adr/0012-migration-auth-relay.md)를 유지한다 |
+
+**확인하지 않은 것:** TiDB가 이 SQL을 받아들이는지, 실제 인덱스·제약, 업무 스키마의 백업·복원. DB가 비어 있다는 것은 같은 날 V2 정리 후의 기록이며 다시 조회하지 않았다.
+
+#### 적용 절차(승인 후)
+
+사용자가 PowerShell 터미널에서 실행한다(root 비밀번호 숨김 입력). 변수와 명령은 [09](09-operations.md#수동-마이그레이션)를 따른다.
+
+1. SQL 승인 후 마이그레이션 파일을 **커밋**한다. 적용한 파일은 고치지 않는다.
+2. 다른 개발 실행과 DB 테스트를 멈춘다.
+3. `sops exec-env ../erp-secrets/dev.env "npm run backup:db -- --kind pre-change --label identity-base"` 뒤 `--inspect`. **테이블 0개**가 아니면 멈춘다.
+4. `sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- status"`. 미적용이 `20270102120000_identity_base` 하나여야 한다(종료 코드 1).
+5. `... deploy` 뒤 `... status`. 적용 완료여야 한다.
+6. 실행 일시, 실행자, 커밋, 결과를 여기에 기록한다.
+
+#### 실패·부분 적용
+
+TiDB DDL은 묶어서 롤백되지 않는다. 다시 `deploy`하지 말고 `status`와 테이블 목록(`backup:db` 뒤 `--inspect`, 또는 TiDB Cloud SQL 편집기)을 먼저 남긴다. 제약은 SQL 편집기의 `SHOW CREATE TABLE`로 본다.
+
+| 상태 | 처리 |
+| --- | --- |
+| 테이블 없음 | 원인 확인 후 `resolve --rolled-back 20270102120000_identity_base`, 다시 `deploy` |
+| 일부만 있고 SQL은 옳음(연결 끊김 등) | 남은 문장만 담은 파일을 저장소 밖에 만들어 `execute --file`, 제약 확인 뒤 `resolve --applied` |
+| SQL을 고쳐야 함 | **승인받아** 이번에 생긴 18개 중의 테이블만(비어 있는지 확인, 외래키 역순) 삭제한 뒤 `resolve --rolled-back`. 수정한 SQL을 다시 검토한다 |
+
+`_prisma_migrations`는 지우지 않는다. 업무 데이터가 생긴 뒤에는 삭제 방식을 쓰지 않는다.
+
+#### 적용 후 TiDB 검증 계획
+
+행을 넣는 확인은 `TEST` 유형 테넌트와 `TEST-<실행 ID>` 식별자만 쓰고, 가능한 것은 **트랜잭션을 롤백**해 남기지 않는다. 동시성 확인에서 커밋한 테스트 행은 선택 정리 도구가 없어 남는다. `*.db-test.ts`는 적용 단계에서 작성하고 실행 전에 승인받는다.
+
+| 항목 | 확인 |
+| --- | --- |
+| 스키마 | 18개 테이블, `utf8mb4_bin`, 외래키 21개의 `RESTRICT`, 인덱스 이름·열이 SQL과 같음. 스키마에 없는 인덱스 0개 |
+| 격리 | 다른 테넌트의 멤버십·역할·기업을 가리키는 `role_assignment`, `audit_log`, `user_invitation`, `idempotency_record` 삽입이 거부됨 |
+| 제약 | 이메일·토큰 해시·대기 초대·활성 재설정·배정의 중복 거부, NULL 여러 개 허용, 참조 중인 부모의 삭제·키 변경 거부, 대소문자가 다른 코드 구분 |
+| 타입 | `JSON`, `ENUM`, `DATETIME(3)`(UTC)을 Prisma 드라이버 어댑터로 읽고 씀. 정의 밖 `ENUM` 값 거부 |
+| 동시성(U6 잔여) | 세션 → 토큰 `FOR UPDATE`, `app_user` 잠금, `rotated_at IS NULL` 조건부 갱신이 1행만 성공, 같은 UNIQUE 동시 삽입, 교착 코드 확인, 실패 트랜잭션의 부분 반영 없음 |
+| 권한(U4) | `SHOW GRANTS`가 DML뿐임, 18개 테이블의 `SELECT`·`INSERT`·`UPDATE`·`DELETE` 성공. DDL 거부는 **없는 이름**의 `DROP TABLE IF EXISTS`·`ALTER TABLE`이 권한 오류(1142)인지로 본다. `erp_dev`가 `_prisma_migrations`를 바꿀 수 있는지 기록한다(DB 단위 권한이라 가능할 것으로 예상) |
+| 백업 | 적용 뒤 백업을 만들고 `restore:db -- plan`이 새 스키마의 덤프를 받아들이는지 확인(DB 접속 없음). 실제 복원은 [U1](#2-2-미해결-사항)에 남는다 |
+| 성능 | 로그인·갱신 쿼리의 `EXPLAIN`, RU는 3단계에서 측정 |
+
 ## 2-2. 미해결 사항
 
 | ID | 내용 | 영향 | 상태 |
 | --- | --- | --- | --- |
 | U1 | 백업 복원 검증. 단일 DB 정책에서 업무 데이터가 생기면 복원 연습 대상이 없다 | 두 번째 PC에서 백업을 열 수 있는지 알 수 없다. 업무 스키마의 복원은 확인하지 않았으므로 데이터를 바꾸는 마이그레이션은 DB 안에 원래 값을 남겨야 한다 | **미해결**. 시험 백업(4개 테이블 14행)의 [실제 복원·대조·제약·동시 쓰기](#2027-01-02-u1-실제-복원과-동시-쓰기-검증)를 확인했다. 남음: 회사 PC의 사본·복호화. 미확인: 업무 스키마, 큰 데이터, GC 보존을 넘는 덤프, MySQL 적재, 계정까지 만드는 새 서버 복원, 적재 실패의 실제 복구, 회사 PC와 Linux의 실제 백업([Linux CI의 더미 시험은 통과](#2027-01-02-v2-잔여-검증-준비db-접속-없음)) |
-| U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | **일부 구현**([11](11-identity-design.md#1단계-구현-상태2027-01-02)): 다른 환경의 access token 거부. 세션의 환경 저장과 거부 시험 뒤 해결 |
+| U2 | 실행 환경별 세션 정책. 같은 DB를 쓰므로 한 환경의 세션이 다른 환경에도 존재한다 | 로컬에서 발급한 refresh token이 공개 환경에서 통할 수 있다 | **일부 구현**([11](11-identity-design.md#1단계-구현-상태2027-01-02)): 다른 환경의 access token 거부. 세션의 `environment` 열은 작성(미적용). 세션 거부 시험 뒤 해결 |
 | U3 | 런타임의 DB 권한 제한 | 앱 코드의 결함이나 SQL 주입이 DB 전체와 계정에 미치는 것을 막는다 | 해결. 런타임·마이그레이션 계정 분리는 2026-12-30에 확인했고, 2027-01-01부터 DML 전용 업무 계정과 root 수동 마이그레이션으로 바꿨다([ADR-0010](../adr/0010-single-business-db-account.md)) |
 | U4 | 업무 계정의 서버 `REQUIRE` 설정, 테이블 단위 권한. 권한 목록과 TLS 1.3 연결은 확인했다 | 계정 단위 TLS 요구가 없다(서버 정책이 비TLS를 막음). 원장 테이블 권한을 더 좁힐 수 있는지 알 수 없다 | **일부 확인**([기록](#2027-01-01-db-tls-강제와-계정-설정u4)). `REQUIRE NONE` 확인. 테이블 단위 권한은 업무 테이블 구축 뒤. `REQUIRE SSL` 추가는 승인 사항 |
 | U5 | 집·회사 간 암호화 파일 공유와 Linux 검증 | 한 PC에서 암호화한 파일을 다른 환경에서 열 수 있는지 확인되지 않았다 | 일부 확인. 집 PC에서만 암호화 파일 주입·DB 테스트·앱 기동을 확인했다([기록](#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)). 환경 변수 우선순위는 Windows에서 더미 값으로 확인했다([기록](#2027-01-01-주입한-환경-변수와-env의-우선순위u5)). 회사 PC(root `.env` 제거 포함)와 Linux는 미검증 |

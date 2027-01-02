@@ -623,7 +623,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 
 ### 수동 마이그레이션
 
-root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 시험 테이블로 한 번 실행했고([U6](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)) 업무 마이그레이션은 아직 없다.
+root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 시험 테이블로 한 번 실행했고([U6](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)) 첫 업무 마이그레이션은 [작성했고 아직 적용하지 않았다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-작성db-미적용). 적용 순서와 실패 복구는 그 기록을 따른다.
 
 **실제 DB에서 `status`, `deploy`, `resolve`, `execute`를 확인했다**([기록](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)). `deploy`·`resolve`는 아래 승인과 순서를 따른다. Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘기므로([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)), root 마이그레이션은 아래 실행기로만 한다.
 
