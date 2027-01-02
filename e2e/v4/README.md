@@ -1,73 +1,14 @@
-# V4 공개 환경 시험(임시)
+# V4 로컬 쿠키 시험 도구
 
-GitHub Pages ↔ Render에서 교차 사이트 refresh 쿠키를 확인한다. 시험이 끝나면 [제거](#제거)한다. 실제 계정·비밀번호·DB를 쓰지 않는다.
+로컬 HTTPS 교차 사이트에서 refresh 쿠키 속성, 타사 쿠키 차단, 회전·재사용 탐지, CSRF 거부를 비교한다. 인증 경로는 도구 안의 **메모리 시험 경로**이며 실제 인증 구현이 아니다. DB에 접속하지 않고 배포하지 않는다.
 
-## 배포 범위
+```text
+npm run build
+node e2e/v4/probe.mjs
+```
 
-`main`에 병합하면 CI 통과 뒤 Render(API)와 GitHub Pages(web)가 자동 배포한다. 환경 변수, `render.yaml`, CORS, CSP, DB는 바꾸지 않는다.
+Chrome, Edge, Playwright Chromium과 openssl(Git for Windows에 포함)을 쓴다. 자동 검사(`npm run check`, CI)에는 들어 있지 않다.
 
-| 대상 | 추가되는 것 |
-| --- | --- |
-| Render | `POST /api/v1/v4-probe/{login,refresh,replay,logout}` |
-| Pages | `https://canghun13.github.io/business-core-erp/v4-probe` |
+`대조군`(`Partitioned` 없는 `None`)의 갱신이 실패해야 타사 쿠키 차단이 실제로 적용된 것이다.
 
-Pages는 없는 경로를 `404.html`로 내보내므로 상태 코드는 404이고 화면은 정상으로 나온다.
-
-## 공개 시 위험
-
-- **누구나 호출할 수 있다.** 브라우저 밖에서는 `Origin`을 꾸밀 수 있다. 얻는 것은 시험 세션뿐이고 데이터는 없다. 메모리는 세션 20개 × 토큰 해시 51개로 제한된다.
-- **시험 세션을 밀어낼 수 있다.** 20개가 차면 가장 오래된 것을 버린다. 갱신이 갑자기 `unknown`이면 다시 실행한다.
-- **요청 제한을 함께 쓴다(U9).** Render에서는 모든 사용자가 분 30회를 나눈다. 시험이 health 확인을 429로 만들 수 있고, 남의 요청 때문에 시험이 429가 될 수 있다. 자동 실행 1회는 새로고침까지 약 25회다.
-- 같은 GitHub 계정의 다른 Pages 사이트는 같은 origin이라 이 경로를 호출할 수 있다.
-- 지우는 것을 잊으면 2027-01-16(UTC)부터 404가 된다. 코드와 화면은 남는다.
-
-## 시험 절차
-
-1. 아래 화면을 연다. 절전 중이면 "페이지 로드 갱신" 두 줄이 나올 때까지 기다린다. 처음에는 `401 no_cookie`가 정상이다.
-2. **전체 자동 실행**을 누른다. `불일치`가 없어야 한다. 동시 갱신 두 줄은 기대값과 눈으로 비교한다.
-3. 새로고침한다. `페이지 로드 갱신, Partitioned: 200`이면 세션이 유지된 것이다.
-4. 브라우저를 완전히 닫았다가 30분 안에 다시 열어 한 번 더 본다.
-5. (PC) 탭 두 개에서 **로그인**은 한 번만 하고, 두 탭에서 같은 30초 구간에 **30초 경계에 갱신**을 누른다. 둘 다 200이어야 한다.
-6. **결과 복사**를 눌러 기록한다. OS·브라우저 버전과 쿠키 설정을 함께 적는다.
-7. 다음 브라우저로 넘어가기 전에 1분 기다린다.
-
-새로고침 결과는 사유로 구분한다.
-
-| 표시 | 뜻 |
-| --- | --- |
-| `200` | 쿠키가 저장·전송됨 |
-| `401 no_cookie` | 브라우저가 쿠키를 저장하거나 보내지 않음 |
-| `401 unknown` | 쿠키는 왔고 서버에 세션이 없음(절전·재배포·밀려남). 쿠키 실패가 아니다 |
-| `429` | 요청 제한. 1분 뒤 다시 |
-
-**대조군**(`Partitioned` 없는 쿠키)의 갱신이 `no_cookie`여야 그 브라우저가 제3자 쿠키를 실제로 막는 상태다. 대조군이 200이면 "차단해도 유지"의 근거로 쓰지 않는다.
-
-### 브라우저
-
-있는 것만 시험하고 새로 설치하지 않는다. 없으면 미검증으로 남긴다.
-
-| 대상 | 쿠키 설정 |
-| --- | --- |
-| Chrome(Windows·Android) | 기본값으로 한 번, 설정에서 서드 파티 쿠키 차단으로 한 번(끝나면 되돌림) |
-| Edge | 위와 같다 |
-| Firefox | 기본값(강화된 추적 방지 표준)과 엄격 |
-| Safari(iOS·macOS) | 기본값(크로스 사이트 추적 방지 켬). OS 버전을 꼭 적는다. 26.2 미만(18.4 제외)은 `no_cookie`가 예상된다 |
-
-iOS의 다른 브라우저는 Safari와 같은 엔진이라 Safari 확인을 대신하거나 더하지 않는다.
-
-### 공격 확인(PC)
-
-[attack.html](attack.html)을 파일로 열어 Render 서비스 주소를 넣고 **폼 전송**을 누른다. 응답이 `403`이어야 한다.
-
-## 로컬 확인
-
-`npm run build` 뒤에 `node e2e/v4/page.mjs`(약 4분, Chrome·Edge·openssl 필요). `probe.mjs`는 쿠키 속성 비교용 시험이다.
-
-## 제거
-
-1. `apps/api/src/v4-probe/`, `apps/api/test/v4-probe.spec.ts`, `apps/web/src/v4-probe/`, `e2e/v4/`를 지운다.
-2. [app.ts](../../apps/api/src/app.ts)의 import와 `registerV4Probe` 호출, [routes.tsx](../../apps/web/src/app/routes.tsx)의 import와 `/v4-probe` 줄을 지운다.
-3. `npm run build`, `npm run check` 뒤 병합하고, 배포 후 `/api/v1/v4-probe/login`이 404인지 확인한다.
-4. [10](../../docs/architecture/10-verification-plan.md)에 결과와 제거를 기록한다.
-
-Pages의 옛 산출물은 새 배포로 바뀐다. 브라우저에 남은 시험 쿠키는 30분 뒤 만료된다.
+절차의 배경, 결과, 미검증 범위는 [10](../../docs/architecture/10-verification-plan.md#2027-01-02-v4-공개-환경-시험과-임시-기능-제거)에 있다.
