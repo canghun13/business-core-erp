@@ -224,6 +224,28 @@ test('U6 시험: 단계의 공통 마이그레이션은 같고 정리 SQL은 시
   ]);
 });
 
+test('V2 시험: SQL은 test_ 테이블만 만들고 정리 SQL은 그 테이블만 지운다', () => {
+  const root = fileURLToPath(new URL('../apps/api/test/v2-trial/', import.meta.url));
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  const sql = ['20270103000000_v2_trial_base', '20270103000100_v2_trial_memo']
+    .map((name) => read(`migrations/${name}/migration.sql`).replace(/^--.*$/gm, ''))
+    .join('\n');
+  const names = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]).sort();
+  const created = names(sql, /CREATE TABLE `(\w+)`/g);
+  assert.equal(created.length, 4);
+  assert.ok(created.every((name) => name.startsWith('test_')));
+  assert.ok(
+    !/\b(DROP|TRUNCATE|DELETE FROM|RENAME|CHECK|TRIGGER)\b|ON (DELETE|UPDATE) (?!RESTRICT)/.test(
+      sql,
+    ),
+  );
+  assert.equal(sql.match(/COLLATE utf8mb4_bin;/g).length, 4);
+  assert.deepEqual(names(read('cleanup-tables.sql'), /DROP TABLE IF EXISTS `(\w+)`;/g), created);
+  assert.deepEqual(names(read('cleanup-history.sql'), /DROP TABLE `(\w+)`;/g), [
+    '_prisma_migrations',
+  ]);
+});
+
 test('프로세스 계보와 소켓 표 해석', () => {
   const parents = [
     [20, 10],
