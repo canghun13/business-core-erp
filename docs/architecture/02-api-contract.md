@@ -9,7 +9,7 @@
 - 테넌트 관리: `/api/v1/tenant/...`
 - 플랫폼 관리: `/api/v1/platform/...`
 - 인증: `/api/v1/auth/...`
-- `tenantId`는 요청에서 받지 않고 인증 토큰에서 결정한다. 경로의 `companyId`는 권한 범위를 검사한 뒤에만 사용한다.
+- `tenantId`는 요청에서 받지 않고 인증 토큰에서 결정한다(예외: 토큰을 발급하는 `/auth/refresh`의 테넌트 전환은 멤버십을 확인해 받는다). 경로의 `companyId`는 권한 범위를 검사한 뒤에만 사용한다.
 - 리소스는 복수형 kebab-case, JSON 필드는 camelCase.
 - 상태 변경은 명시적 명령으로 표현한다: `POST .../sales-orders/{id}/confirm`. 상태 필드를 PATCH로 바꾸지 않는다.
 
@@ -67,7 +67,7 @@
 ## 5. 동시 수정과 멱등성
 
 - 수정 가능한 리소스는 `version` 정수를 반환하고, 수정·명령 요청은 이를 함께 보낸다. 불일치 시 409.
-- 생성과 확정·취소·역거래·지급 등 부작용이 있는 `POST`는 `Idempotency-Key` 헤더(UUID)를 필수로 한다. 처리 규칙은 [08](08-financial-integrity.md#7-멱등성과-중복-반영-방지).
+- 생성과 확정·취소·역거래·지급 등 부작용이 있는 `POST`는 `Idempotency-Key` 헤더(UUID)를 필수로 한다. 처리 규칙은 [08](08-financial-integrity.md#7-멱등성과-중복-반영-방지). 예외는 로그인·갱신·로그아웃·비밀번호 요청(`/auth/*`, `/platform/auth/*`, 재설정 링크 발급·철회)이다. 토큰·링크가 담긴 응답을 저장하지 않으며 회전·일회용 소비·잠금·UNIQUE로 무결성을 따로 보장한다([11](11-identity-design.md#로그인갱신비밀번호-요청의-멱등-예외)).
 
 ## 6. OpenAPI
 

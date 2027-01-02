@@ -143,7 +143,7 @@ npm run test:db
 
 ### 인증정보
 
-공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 업무 계정 `erp_dev`만 저장하며 집·회사·Render가 이 값을 함께 쓴다([ADR-0010](docs/adr/0010-single-business-db-account.md), [보관 범위](docs/architecture/09-operations.md#보관-범위)). root는 관리자 작업과 수동 마이그레이션에만 쓰고 저장하지 않는다. 이 저장소에는 암호화 파일도 넣지 않는다.
+공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 업무 계정 `erp_dev`와 환경별 `JWT_SECRET`(인증 구현 때 생성)만 저장하며 집·회사·Render가 이 값을 함께 쓴다([ADR-0010](docs/adr/0010-single-business-db-account.md), [보관 범위](docs/architecture/09-operations.md#보관-범위)). root는 관리자 작업과 수동 마이그레이션에만 쓰고 저장하지 않는다. 이 저장소에는 암호화 파일도 넣지 않는다.
 
 1. SOPS와 age를 설치한다. Windows는 `winget install SecretsOPerationS.SOPS`, `winget install FiloSottile.age` 후 터미널을 새로 연다.
 2. PC마다 키를 한 번 만든다. CMD 예: `mkdir "%APPDATA%\sops\age"` 후 `age-keygen -o "%APPDATA%\sops\age\keys.txt"`. 폴더나 키가 이미 있으면 그대로 쓴다.
@@ -172,6 +172,7 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [08 무결성](docs/architecture/08-financial-integrity.md) | 회계, 원가, 트랜잭션, 멱등성, 대사 |
 | [09 운영](docs/architecture/09-operations.md) | 무료 자원, 배포, 백업·복원, 이전 |
 | [10 검증 계획](docs/architecture/10-verification-plan.md) | 미검증 항목과 통과 기준 |
+| [11 인증 상세 설계](docs/architecture/11-identity-design.md) | 계정, 세션, 권한, API·DB 계약, 구현 순서 |
 
 | 결정 기록 | 내용 |
 | --- | --- |
@@ -189,5 +190,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0012](docs/adr/0012-migration-auth-relay.md) | root 마이그레이션의 로컬 인증 중계 |
 | [ADR-0013](docs/adr/0013-logical-restore.md) | 논리 백업의 복원 방식 |
 | [ADR-0014](docs/adr/0014-decimal-handling.md) | 금액·수량의 연산·비교·합계 처리 |
+| [ADR-0015](docs/adr/0015-client-identification-for-rate-limit.md) | 요청 제한의 클라이언트 식별(제안) |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.

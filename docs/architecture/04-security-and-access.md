@@ -1,6 +1,6 @@
 # 04. 인증·권한·웹 보안
 
-상태: 설계(미구현). 10절(의존성)과 11절(API 보안 기반)은 적용했다. 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md) 참조.
+상태: 설계(미구현). 10절(의존성)과 11절(API 보안 기반)은 적용했다. 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 인증의 상세 계약(API·DB·화면·검증)은 [11](11-identity-design.md) 참조.
 
 ## 1. 관리자 분리
 
@@ -26,7 +26,7 @@
 
 ## 3. 비밀번호
 
-Node 내장 `crypto.scrypt`를 사용한다(추가 의존성 없음). 시작값 `N=2^14, r=8, p=5`, 사용자별 salt, 파라미터를 해시 문자열에 함께 저장해 상향할 수 있게 한다. Render 무료 자원에서의 지연·메모리는 측정 후 확정한다(V6).
+Node 내장 `crypto.scrypt`를 사용한다(추가 의존성 없음). 정책은 [11](11-identity-design.md#3-초대와-비밀번호)에 있다. 시작값 `N=2^14, r=8, p=5`(Render 실측 전 잠정값), 사용자별 salt, 파라미터를 해시 문자열에 함께 저장해 상향할 수 있게 한다. Render 무료 자원에서의 지연·메모리는 측정 후 확정한다(V6).
 
 ## 4. 토큰
 
@@ -47,16 +47,16 @@ Node 내장 `crypto.scrypt`를 사용한다(추가 의존성 없음). 시작값 
 2. 갱신할 때마다 새 refresh token을 발급하고 이전 것은 `ROTATED`로 표시한다. 조건부 갱신으로 한 번만 성공하게 한다.
 3. 이미 회전된 토큰이 다시 오면 계열 전체를 폐기하고 감사 기록을 남긴다. 단, 회전 직후 10초 이내 재사용은 동시 요청으로 보고 계열 폐기 없이 거절한다.
 4. web은 Web Locks API로 탭 간 갱신을 한 번으로 직렬화한다.
-5. 로그아웃, 비밀번호 변경, 계정·멤버십 비활성화, 테넌트 정지 시 관련 세션을 폐기한다.
+5. 로그아웃, 비밀번호 변경(현재 세션 제외), 재설정, 계정·멤버십 비활성화, 테넌트 정지 시 관련 세션을 폐기한다([11](11-identity-design.md#2-계정)).
 
-## 5. 교차 사이트 쿠키 (핵심 위험, 해결책 미결정)
+## 5. 교차 사이트 쿠키
 
-GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site**다. 따라서 refresh 쿠키는 third-party 쿠키가 된다. 배포 구성은 유지하고, 해결책은 V4 결과를 바탕으로 인증 상세 설계에서 확정한다.
+GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site**다. 따라서 refresh 쿠키는 third-party 쿠키가 된다. 배포 구성은 유지하고 `Partitioned` 쿠키를 채택했다([ADR-0003](../adr/0003-auth-tokens-cross-site.md), [환경별 정책](11-identity-design.md#5-쿠키-csrf-실행-환경u2)).
 
-- 검증할 첫 후보: `Secure; HttpOnly; SameSite=None; Partitioned; Path=/api/v1/auth`
+- 속성: `Secure; HttpOnly; SameSite=None; Partitioned; Path=/api/v1/auth`
 - 실제 Pages ↔ Render의 메모리 시험 경로에서 Windows Chrome·Edge는 제3자 쿠키를 차단해도 세션이 유지됐고, Android Chrome은 기본 설정을 확인했다. V4는 개발 기반 범위에서 통과다. 실제 인증 API, Firefox, Safari·iOS, 삼성 인터넷, Android의 쿠키 차단은 미검증이다([기록](10-verification-plan.md#2027-01-02-v4-범위와-완료-기준-재정리)).
 - 동일 사이트 배포(자체 서버 이전 시): `SameSite=Strict`로 설정만 바꾼다.
-- 결정 전에도 지키는 조건: refresh token을 `localStorage`/`sessionStorage`에 저장하지 않는다.
+- refresh token을 `localStorage`/`sessionStorage`에 저장하지 않는다.
 
 ## 6. CORS
 
@@ -109,12 +109,12 @@ API의 CSP는 [11절](#응답-헤더)의 응답 헤더다. JSON 응답은 `defau
 
 ## 9. 기타
 
-- 로그인 실패 메시지는 계정 존재 여부를 드러내지 않는다. 계정·IP 단위 제한을 둔다([09](09-operations.md)).
+- 로그인 실패 메시지는 계정 존재 여부를 드러내지 않는다. 계정 단위 지연과 요청 묶음 제한을 둔다([11](11-identity-design.md#8-요청-제한과-로그인-방어)).
 - 로그에 비밀번호, 토큰, 쿠키, `Authorization`, 연결 문자열을 남기지 않는다.
 - 비밀값은 환경 변수와 GitHub Actions secrets로만 주입한다. PC 간 공유는 SOPS + age 암호화 파일을 쓴다([09](09-operations.md#11-인증정보와-db-계정)). `VITE_*` 변수는 공개 번들에 포함되므로 비밀을 넣지 않는다.
 - 실행 환경(집·회사·Render)마다 JWT 키를 분리한다.
 - DB가 하나이므로 로컬에서 만든 계정·세션이 공개 환경에도 존재한다. 개발용 계정에도 약한 비밀번호를 쓰지 않는다.
-- 환경별 세션 정책은 **인증 상세 설계에서 확정**한다([10](10-verification-plan.md#2-2-미해결-사항) U2).
+- 세션은 발급한 실행 환경에서만 쓸 수 있다([11](11-identity-design.md#5-쿠키-csrf-실행-환경u2)).
 
 ## 10. 의존성
 

@@ -46,14 +46,15 @@
 
 | 대상 | 제한 |
 | --- | --- |
-| 로그인 | IP당 분 10회, 계정당 분 5회 |
-| 일반 API | 사용자당 분 120회 |
-| 익명 요청 | IP당 분 30회 |
-| 본문 크기 | 1MB |
+| 비밀번호·토큰 확인 | 접속 주소당 분 20회, 계정당 분 5회와 [점진 지연](11-identity-design.md#8-요청-제한과-로그인-방어) |
+| 세션 갱신·로그아웃 | 접속 주소당 분 120회 |
+| 인증한 일반 API | 사용자당 분 120회 |
+| 그 밖의 익명 요청 | 접속 주소당 분 30회 |
+| 본문 크기 | 1MB(인증 경로 4KB) |
 | 페이지 | 기본 20, 최대 100 |
 | 조회 기간 | 원장·거래 최대 1년 |
 
-익명 요청의 IP 제한과 본문 크기는 구현했다([04](04-security-and-access.md#11-api-보안-기반)). 로그인·사용자 제한은 인증과 함께 구현한다.
+익명 요청의 IP 제한과 본문 크기는 구현했다([04](04-security-and-access.md#11-api-보안-기반)). 로그인·사용자 제한과 묶음 분리는 인증과 함께 구현한다.
 
 인스턴스가 하나이므로 메모리 기반으로 제한한다. 프록시 뒤의 IP는 `TRUST_PROXY`를 배포 환경에 맞게 설정해 얻는다. 파일 업로드는 초기 범위가 아니다.
 
@@ -275,7 +276,7 @@ Rollback 대상은 한 번 Live였던 배포이며 산출물이 남아 있어야
 
 #### 프록시와 요청 제한
 
-`TRUST_PROXY`가 비어 있는 현재, **서로 다른 네트워크의 사용자가 분당 30회를 함께 쓴다**(`/health/live` 제외, 2026-12-31 두 네트워크로 확인). 위조를 허용하는 것보다 안전해 검증 전에는 그대로 둔다. 로그인 기능보다 먼저 해결한다(V6).
+`TRUST_PROXY`가 비어 있는 현재, **서로 다른 네트워크의 사용자가 분당 30회를 함께 쓴다**(`/health/live` 제외, 2026-12-31 두 네트워크로 확인). 위조를 허용하는 것보다 안전해 검증 전에는 그대로 둔다. U9를 해결하기 전에는 [공개 로그인을 켜지 않는다](11-identity-design.md#공개-로그인-차단u9)(V6).
 
 #### 프록시 주소와 전달 헤더 검증
 
@@ -345,7 +346,29 @@ Rollback 대상은 한 번 Live였던 배포이며 산출물이 남아 있어야
    - 앱의 접속 주소가 loopback인 것은 유지되는 구조인가
 2. 배포한 뒤 아래 3단계 방식의 위조 방어 검사를 통과한다.
 
-답을 받지 못하면 현재 설정을 유지한다. 남는 위험: 유료 플랜이나 같은 작업 공간의 다른 서비스가 생기면 사설망에서 헤더를 만들 수 있으므로 다시 검토한다. 구조가 바뀌어 헤더가 사라지면 한도 공유로 돌아간다.
+답을 받지 못하면 현재 설정을 유지하고 [공개 로그인을 켜지 않는다](11-identity-design.md#공개-로그인-차단u9).
+
+##### Render 문의
+
+Render 지원 채널에 아래 문안을 보낸다. 계정·서비스 이름, 주소, IP를 넣지 않는다. **아직 보내지 않았다.**
+
+```text
+Subject: Reliable client IP identification on Free web services
+
+We need to rate-limit requests per client on a Free web service and do not want
+to trust any header a client can control. Could you confirm:
+
+1. Does every public request to a Free web service (onrender.com and custom
+   domains) pass through Cloudflare?
+2. Is the CF-Connecting-IP header that reaches the app always set by your edge,
+   so that a client-supplied value can never survive?
+3. Is it a stable part of the platform that the app sees the connecting socket
+   address as loopback?
+4. If CF-Connecting-IP is not the supported way, what method do you officially
+   support for identifying the real client IP?
+```
+
+남는 위험: 유료 플랜이나 같은 작업 공간의 다른 서비스가 생기면 사설망에서 헤더를 만들 수 있으므로 다시 검토한다. 구조가 바뀌어 헤더가 사라지면 한도 공유로 돌아간다.
 
 ##### 현재 동작 확인 (코드·설정 변경 없음)
 
@@ -593,6 +616,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 | 인증정보 | 보관 |
 | --- | --- |
 | `erp_dev` | 원본은 `erp-secrets`의 SOPS 암호화 파일 `dev.env`. Render Dashboard에는 같은 값을 둔다 |
+| `JWT_SECRET`(인증 구현 때 생성, 지금 없음) | 환경별 SOPS 암호화 파일로 `erp-secrets`에 둔다. Render Dashboard에는 `public` 값만, U9 해결 뒤에 둔다([11](11-identity-design.md#jwt_secret의-생성과-보관)) |
 | 관리자(root) | 파일, `erp-secrets`, Render, GitHub에 저장하지 않는다 |
 
 주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다. 우선순위는 항목 단위라서 주입하지 않은 항목은 `.env` 값이 적용된다([검증 기록](10-verification-plan.md#2027-01-01-주입한-환경-변수와-env의-우선순위u5)).
