@@ -11,7 +11,6 @@ import {
   type GuardResponse,
 } from './common/http-security.js';
 import { ProblemFilter } from './common/problem.filter.js';
-import { registerV4Probe } from './v4-probe/v4-probe.js';
 
 export function buildOpenApi(app: NestFastifyApplication): OpenAPIObject {
   const options = new DocumentBuilder().setTitle('Business Core ERP API').setVersion('1').build();
@@ -59,8 +58,6 @@ export async function createApp(config: AppConfig): Promise<NestFastifyApplicati
       if (guard(request, reply.raw)) reply.hijack();
       done();
     });
-  // 임시(V4 검증). CORS·헤더·요청 제한 hook 뒤에 등록한다.
-  registerV4Probe(app, config.corsOrigins);
   app.enableShutdownHooks();
   if (config.apiDocsEnabled) SwaggerModule.setup('api/docs', app, () => buildOpenApi(app));
   return app;

@@ -51,10 +51,10 @@ Node 내장 `crypto.scrypt`를 사용한다(추가 의존성 없음). 시작값 
 
 ## 5. 교차 사이트 쿠키 (핵심 위험, 해결책 미결정)
 
-GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site**다. 따라서 refresh 쿠키는 third-party 쿠키가 된다. 배포 구성은 유지하고, 해결책은 실제 브라우저 검증(V4) 후 결정한다.
+GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site**다. 따라서 refresh 쿠키는 third-party 쿠키가 된다. 배포 구성은 유지하고, 해결책은 V4 결과를 바탕으로 인증 상세 설계에서 확정한다.
 
 - 검증할 첫 후보: `Secure; HttpOnly; SameSite=None; Partitioned; Path=/api/v1/auth`
-- Chrome·Edge 로컬 조건에서는 제3자 쿠키를 차단해도 세션이 유지됐다. Firefox·Safari·실제 도메인은 미검증이라 V4는 미통과다([기록](10-verification-plan.md#2027-01-02-v4-인증쿠키-로컬-검증db-접속배포-없음)).
+- 실제 Pages ↔ Render의 메모리 시험 경로에서 Windows Chrome·Edge는 제3자 쿠키를 차단해도 세션이 유지됐고, Android Chrome은 기본 설정을 확인했다. V4는 개발 기반 범위에서 통과다. 실제 인증 API, Firefox, Safari·iOS, 삼성 인터넷, Android의 쿠키 차단은 미검증이다([기록](10-verification-plan.md#2027-01-02-v4-범위와-완료-기준-재정리)).
 - 동일 사이트 배포(자체 서버 이전 시): `SameSite=Strict`로 설정만 바꾼다.
 - 결정 전에도 지키는 조건: refresh token을 `localStorage`/`sessionStorage`에 저장하지 않는다.
 
