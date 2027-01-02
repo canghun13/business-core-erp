@@ -1,6 +1,6 @@
 # 11. 인증(Identity) 상세 설계
 
-상태: **설계 확정(2027-01-02), 미구현.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 이 문서의 수치와 동작은 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
+상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)만 구현했고 나머지는 미구현이다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 1단계 밖의 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
 
 ## 1. 범위와 모듈
 
@@ -171,7 +171,7 @@
 | 독립 배포(같은 site, HTTPS) | `__Secure-erp_rt` | `Secure; HttpOnly; SameSite=Strict; Path=/api/v1/auth` |
 
 - 설정은 `AUTH_COOKIE_MODE=cross-site | same-site`다. `Secure`는 `cross-site`이거나 허용 origin이 모두 `https`일 때 붙인다. `NODE_ENV=production`에서 `Secure`가 아니면 기동에 실패한다.
-- `Max-Age`는 세션 절대 만료까지 남은 시간. 플랫폼 쿠키는 이름 `erp_platform_rt`, `Path=/api/v1/platform/auth`다.
+- `Max-Age`는 세션 절대 만료까지 남은 시간. 플랫폼 쿠키는 이름 `erp_platform_rt`(`Secure`이면 같은 규칙으로 `__Secure-erp_platform_rt`), `Path=/api/v1/platform/auth`다.
 
 ### CSRF와 Origin
 
@@ -451,6 +451,24 @@
 | 6 | 초대, 비밀번호 변경·재설정, 세션 화면, 멤버 관리, 테넌트 설정, 멱등 | 통합·E2E, 마지막 관리자 보호 동시성 |
 | 7 | 플랫폼 관리, 시연 로그인 | 토큰 audience 교차 거부, 시연 금지 동작 전수 거부 |
 | 8 | 공개 환경 사용 | **U9 해결**, `public` 키 등록, [V4 후속 확인](10-verification-plan.md#2027-01-02-v4-범위와-완료-기준-재정리), V6 실측 |
+
+### 1단계 구현 상태(2027-01-02)
+
+[common/auth](../../apps/api/src/common/auth)와 [validation.ts](../../apps/api/src/common/validation.ts)를 구현하고 DB 없는 시험으로 확인했다([기록](10-verification-plan.md#2027-01-02-인증-공통-기반-구현db-접속-없음)). 인증 API는 아직 없다.
+
+| 항목 | 상태 |
+| --- | --- |
+| 설정, 공개 로그인 차단, 인증 경로의 404·CSRF·415·4KB, 요청 묶음 | 구현하고 앱에 연결. HTTP 동작은 시험용 핸들러로 확인 |
+| access token, 비밀번호 정책·해시, 쿠키, 계정 지연(U28), 입력 검증 파이프 | 구현하고 단위 시험. **호출하는 API가 없다** |
+| 세션의 환경 저장·확인, 회전·재사용 탐지, 권한 선언, 감사, 멱등 | 미구현(2단계 이후) |
+
+설계에 없어 구현에서 정한 것:
+
+- `JWT_SECRET`은 32바이트 이상의 base64 또는 base64url 문자열이다. `AUTH_ENVIRONMENT`는 소문자·숫자·`-` 32자 이하다.
+- `CLIENT_IP_SOURCE=direct`와 `TRUST_PROXY`를 함께 쓰거나, 인증이 켜졌는데 `CORS_ORIGINS`가 비면 기동에 실패한다.
+- `header`는 ADR-0015 승인 전이라 항상 기동에 실패한다.
+- 비밀번호의 식별자 포함 검사는 3자 이상인 이메일·이름 부분에 적용한다. 최대 길이는 128자다.
+- 3단계에서 비밀번호 해시 실행기는 앱에서 **하나만** 만들어 공유한다(동시 실행 1은 실행기 단위다).
 
 ### 공개 로그인 차단(U9)
 

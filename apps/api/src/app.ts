@@ -3,6 +3,13 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
+import {
+  AUTH_BODY_LIMIT,
+  DEMO_LOGIN_ROUTE,
+  isAuthRoute,
+  isCsrfSafe,
+  isJsonOrEmpty,
+} from './common/auth/routes.js';
 import type { AppConfig } from './common/config.js';
 import {
   createRequestGuard,
@@ -18,7 +25,7 @@ export function buildOpenApi(app: NestFastifyApplication): OpenAPIObject {
 }
 
 export async function createApp(config: AppConfig): Promise<NestFastifyApplication> {
-  const guard = createRequestGuard(config.rateLimitPerMinute, config.hstsMaxAge);
+  const guard = createRequestGuard(config.rateLimitPerMinute, config.hstsMaxAge, config.auth);
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule.register(config),
     new FastifyAdapter({
@@ -47,17 +54,32 @@ export async function createApp(config: AppConfig): Promise<NestFastifyApplicati
     exposedHeaders: ['Retry-After'],
   });
   // CORS 다음에 등록해 429 응답에도 CORS 헤더가 붙게 한다.
-  app
-    .getHttpAdapter()
-    .getInstance()
-    .addHook('onRequest', (request, reply, done) => {
-      // CORS가 reply에 둔 헤더를 직접 보내는 응답에도 옮긴다.
-      for (const [name, value] of Object.entries(reply.getHeaders())) {
-        if (value !== undefined) reply.raw.setHeader(name, value);
-      }
-      if (guard(request, reply.raw)) reply.hijack();
-      done();
-    });
+  const fastify = app.getHttpAdapter().getInstance();
+  // 라우트는 init에서 등록되므로 그 전에 인증 경로의 본문 상한을 건다.
+  fastify.addHook('onRoute', (route) => {
+    if (isAuthRoute(route.url)) route.bodyLimit = AUTH_BODY_LIMIT;
+  });
+  fastify.addHook('onRequest', (request, reply, done) => {
+    // CORS가 reply에 둔 헤더를 직접 보내는 응답에도 옮긴다.
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) reply.raw.setHeader(name, value);
+    }
+    // 요청 URL이 아니라 매칭된 경로로 판정한다. 일치하는 경로가 없으면 빈 문자열.
+    const route = request.routeOptions.url ?? '';
+    let refused = guard(request, reply.raw, route);
+    if (!refused && isAuthRoute(route)) {
+      const refuse = (status: number, code?: string) => {
+        sendProblem(reply.raw, status, code);
+        refused = true;
+      };
+      // 본문을 읽기 전에 끝낸다.
+      if (!config.auth || (route === DEMO_LOGIN_ROUTE && !config.auth.demoLogin)) refuse(404);
+      else if (!isCsrfSafe(request, config.auth.origins)) refuse(403, 'CSRF_REJECTED');
+      else if (!isJsonOrEmpty(request.headers['content-type'])) refuse(415);
+    }
+    if (refused) reply.hijack();
+    done();
+  });
   app.enableShutdownHooks();
   if (config.apiDocsEnabled) SwaggerModule.setup('api/docs', app, () => buildOpenApi(app));
   return app;
