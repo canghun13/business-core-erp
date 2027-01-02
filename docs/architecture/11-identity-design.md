@@ -1,6 +1,6 @@
 # 11. 인증(Identity) 상세 설계
 
-상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)만 구현했고 나머지는 미구현이다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 1단계 밖의 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
+상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)를 구현했고, 2단계(스키마)는 [적용하고 확인했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 3단계 이후는 미구현이다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 1단계 밖의 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
 
 ## 1. 범위와 모듈
 
@@ -312,13 +312,17 @@
 | `role` | `(tenant_id, id)` | `code`, `name`, `template`(NULL), `version` | UQ `(tenant_id, code)` |
 | `role_permission` | `(tenant_id, role_id, permission_code)` | — | FK role |
 | `role_assignment` | `(tenant_id, id)` | `membership_id`, `role_id`, `scope_type`, `company_id`(NULL), `scope_key` | FK membership, role, company(모두 `tenant_id` 포함). UQ `(tenant_id, membership_id, role_id, scope_key)` |
-| `user_invitation` | `(tenant_id, id)` | `email`, `pending_email`(대기 중에만 값), `token_hash`, `grants`(JSON), `status`, `expires_at`, `invited_by`, `accepted_user_id` | UQ `token_hash`, `(tenant_id, pending_email)`. FK membership, user |
-| `audit_log` | `(tenant_id, id)` | `company_id`(NULL), `actor_id`, `action`, `target_type`, `target_id`, `changes`(JSON), `reason`, `trace_id`, `occurred_at` | IDX `(tenant_id, occurred_at, id)` |
-| `idempotency_record` | `(tenant_id, user_id, idempotency_key)` | `request_hash`, `resource_id`, `status_code`, `created_at` | — |
+| `user_invitation` | `(tenant_id, id)` | `email`, `pending_email`(대기 중에만 값), `token_hash`, `grants`(JSON), `status`, `expires_at`, `invited_by`(멤버), `invited_by_platform_admin_id`(플랫폼 관리자), `accepted_user_id` | UQ `token_hash`, `(tenant_id, pending_email)`. FK membership, platform_admin, user |
+| `audit_log` | `(tenant_id, id)` | `company_id`(NULL), `actor_id`, `action`, `target_type`, `target_id`, `changes`(JSON), `reason`, `trace_id`, `occurred_at` | FK tenant, company. IDX `(tenant_id, occurred_at, id)`, `(tenant_id, company_id)` |
+| `idempotency_record` | `(tenant_id, user_id, idempotency_key)` | `request_hash`, `resource_id`, `status_code`, `created_at` | FK membership `(tenant_id, user_id)` |
 | `platform_idempotency_record` | `(platform_admin_id, idempotency_key)` | 위와 같음 | FK `platform_admin` |
 
 - `role_assignment.scope_key`는 `TENANT` 또는 `COMPANY:<id>`다. `scope_type`과 `company_id`의 일치는 애플리케이션이 검사한다. 사업장·조직·창고 범위를 추가할 때 참조 컬럼과 복합 FK를 확장한다.
 - `permission_code`는 코드 상수이며 테이블을 두지 않는다.
+- 초대의 발급자는 `invited_by`와 `invited_by_platform_admin_id` 중 정확히 하나다. 테넌트의 첫 관리자 초대는 발급자가 멤버가 아니라서 두 번째 열이 필요하다(스키마 작성 때 추가).
+- 공통 열은 [03](03-tenancy-and-data.md#5-공통-컬럼)을 따른다. `tenant`, `membership`, `company`, `role`은 `version`과 생성·수정 정보, `role_assignment`는 생성 정보만 둔다. 역할 회수는 행 삭제이고 이력은 `audit_log`에 남긴다.
+- DB가 검사하지 않아 애플리케이션이 검사할 것: `scope_type`·`company_id`·`scope_key`의 일치, 초대 발급자 하나, `grants` 안의 역할·기업 ID, `auth_session.last_tenant_id`의 멤버십, `password_reset_token`의 `active_user_id`·`issued_by`·`issued_tenant_id`.
+- 개별 로그인 실패 기록 테이블은 없다([9절](#9-감사와-민감정보)). `auth_event`에는 로그인 지연 시작만 남긴다.
 - 플랫폼 관리자는 `app_user`와 FK 관계가 없다.
 
 ### 트랜잭션

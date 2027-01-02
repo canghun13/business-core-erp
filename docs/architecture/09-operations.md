@@ -78,7 +78,7 @@ DB가 하나이므로 시연·테스트 데이터는 **테넌트**로 분리한�
 
 ### 테스트 데이터 선택 정리
 
-설계이며 아직 구현하지 않았다. 테스트 전용 테넌트의 데이터에 한해 원장을 포함한 삭제를 허용한다.
+범용 정리 도구는 설계이며 아직 구현하지 않았다. [identity-schema.db-test.ts](../../apps/api/test/identity-schema.db-test.ts)는 자기 실행의 행만 아래 조건으로 지우며, 중간에 강제 종료되면 행이 남는다. 테스트 전용 테넌트의 데이터에 한해 원장을 포함한 삭제를 허용한다.
 
 - 대상 테넌트는 생성할 때 **테스트 유형으로 표시**하고 이 값은 바꿀 수 없다. 유형 표시와 `TEST-` 접두어가 모두 맞아야 정리한다. 하나라도 다르면 중단한다.
 - 정리 단위는 테넌트와 실행 ID를 명시해 고른다. 조건 없는 삭제, `TRUNCATE`, `DROP`은 쓰지 않는다.
@@ -607,7 +607,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 - `erp_app`과 `erp_migrate`는 DB에 남아 있지만 **쓰지 않는다.** 삭제·잠금·권한 변경은 별도 승인 사항이다.
 - `erp_dev`의 TLS 1.3 연결과 권한 목록을 2026-12-30에 확인했다([검증 기록](10-verification-plan.md#2026-12-30-db-계정-분리와-외래키-인수인계)).
 - `erp_dev`의 계정별 설정은 `REQUIRE NONE`이다([U4](10-verification-plan.md#2027-01-01-db-tls-강제와-계정-설정u4)). 비TLS 접속은 계정이 아니라 **TiDB Cloud의 서버 정책**(`require_secure_transport=1`)이 막는다. 다른 MySQL로 옮기면 서버의 `require_secure_transport=ON`과 계정의 `REQUIRE SSL`을 설정하고 확인한다.
-- **미확인:** 테이블 단위 권한. 업무 테이블을 만든 뒤 확인한다.
+- 권한은 DB 단위라 새 테이블과 `_prisma_migrations`에도 DML이 적용된다([확인](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증)). 테이블 단위로 좁히는 것은 결정하지 않았다(U4).
 
 접속 경로의 TLS는 [4절](#4-연결-풀)을 따른다. 앱은 `DATABASE_SSL=true`로 인증서와 호스트 이름을 검증하고, Prisma CLI는 `sslaccept=strict`를 쓴다.
 
@@ -623,7 +623,7 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 
 ### 수동 마이그레이션
 
-root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 시험 테이블로 한 번 실행했고([U6](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)) 업무 마이그레이션은 아직 없다.
+root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 시험 테이블로 한 번 실행했고([U6](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)) 첫 업무 마이그레이션은 [2027-01-02에 적용했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 실패·부분 적용의 복구는 [작성 기록](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-작성db-미적용)의 표를 따른다.
 
 **실제 DB에서 `status`, `deploy`, `resolve`, `execute`를 확인했다**([기록](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)). `deploy`·`resolve`는 아래 승인과 순서를 따른다. Prisma 7.10.1의 `migrate` 명령은 접속 문자열(비밀번호 포함)을 schema engine의 명령 인자로 넘기므로([조사 기록](10-verification-plan.md#2027-01-01-root-마이그레이션의-명령줄-노출-조사u25)), root 마이그레이션은 아래 실행기로만 한다.
 
@@ -679,4 +679,5 @@ sops exec-env ../erp-secrets/dev.env "npm run db:migrate -- execute --file <SQL 
 | --- | --- |
 | 키 추가·제거·교체·복구 | SOPS 더미 환경에서 검증 **PASS**. 실제 인증정보 파일에는 수신자 추가만 실행했고 제거·교체·복구는 실행하지 않았다 |
 | 실제 암호화 파일의 주입 실행 | 집 PC에서만 확인했다. 회사 PC와 Linux는 미검증([기록](10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)) |
-| 비밀번호 재발급, 수동 마이그레이션 | 실행하지 않았다 |
+| 수동 마이그레이션 | 집 PC에서 첫 업무 마이그레이션을 적용했다([기록](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증)). 회사 PC와 Linux는 미실행 |
+| 비밀번호 재발급 | 실행하지 않았다 |

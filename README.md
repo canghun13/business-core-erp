@@ -139,7 +139,7 @@ DB 통합 테스트는 접속 정보를 `apps/api/.env`(또는 셸 환경 변수
 npm run test:db
 ```
 
-현재 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 업무 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+`identity-schema.db-test.ts`는 인증 업무 테이블에 테스트 행을 쓰고 자기 행만 지운다. 나머지 연결 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 업무 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
 
 ### 인증정보
 

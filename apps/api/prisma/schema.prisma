@@ -1,4 +1,6 @@
-// 업무 모델은 모듈 상세 설계 이후에 추가한다.
+// 인증 업무 모델(docs/architecture/11-identity-design.md 10절). 사업장·조직·창고·직원은 후속 설계다.
+// ID는 UUIDv7(Prisma가 만든다), 시각은 UTC, 참조 동작은 RESTRICT, collation은 utf8mb4_bin이다.
+// Prisma는 collation을 표현하지 못하므로 마이그레이션 SQL에서 고친다(09의 7절).
 
 generator client {
   provider            = "prisma-client"
@@ -10,4 +12,401 @@ generator client {
 datasource db {
   provider     = "mysql"
   relationMode = "foreignKeys"
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum UserKind {
+  NORMAL
+  DEMO
+}
+
+enum TenantType {
+  NORMAL
+  DEMO
+  TEST
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+// 사업장·조직·창고 범위는 값과 참조 열을 함께 추가한다.
+enum ScopeType {
+  TENANT
+  COMPANY
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+// ---- identity: 전역 ----
+
+model AppUser {
+  id                String        @id @default(uuid(7)) @db.Char(36)
+  email             String        @unique @db.VarChar(254)
+  displayName       String        @map("display_name") @db.VarChar(100)
+  // 비밀번호가 없는 DEMO 계정은 NULL이다.
+  passwordHash      String?       @map("password_hash") @db.VarChar(255)
+  kind              UserKind      @default(NORMAL)
+  status            AccountStatus @default(ACTIVE)
+  passwordChangedAt DateTime?     @map("password_changed_at") @db.DateTime(3)
+  version           Int           @default(0)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.DateTime(3)
+
+  sessions            AuthSession[]
+  passwordResetTokens PasswordResetToken[]
+  memberships         Membership[]
+  acceptedInvitations UserInvitation[]
+
+  @@map("app_user")
+}
+
+model AuthSession {
+  id                String    @id @default(uuid(7)) @db.Char(36)
+  userId            String    @map("user_id") @db.Char(36)
+  environment       String    @db.VarChar(32)
+  lastTenantId      String?   @map("last_tenant_id") @db.Char(36)
+  userAgent         String?   @map("user_agent") @db.VarChar(255)
+  idleExpiresAt     DateTime  @map("idle_expires_at") @db.DateTime(3)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.DateTime(3)
+  lastRefreshedAt   DateTime  @map("last_refreshed_at") @db.DateTime(3)
+  revokedAt         DateTime? @map("revoked_at") @db.DateTime(3)
+  revokeReason      String?   @map("revoke_reason") @db.VarChar(32)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  user          AppUser            @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lastTenant    Tenant?            @relation(fields: [lastTenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  refreshTokens AuthRefreshToken[]
+
+  // 활성 세션 수 제한, 세션 목록, 사용자 전체 폐기, 만료 세션 정리.
+  @@index([userId, revokedAt, createdAt])
+  // 테넌트 정지 때의 폐기.
+  @@index([lastTenantId])
+  @@map("auth_session")
+}
+
+// 회전된 행은 재사용 탐지를 위해 세션이 지워질 때까지 남긴다.
+model AuthRefreshToken {
+  sessionId String    @map("session_id") @db.Char(36)
+  id        String    @default(uuid(7)) @db.Char(36)
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  rotatedAt DateTime? @map("rotated_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([sessionId, id])
+  @@map("auth_refresh_token")
+}
+
+model PasswordResetToken {
+  id             String    @id @default(uuid(7)) @db.Char(36)
+  userId         String    @map("user_id") @db.Char(36)
+  // 유효한 동안만 user_id와 같은 값이다. UNIQUE로 계정당 유효한 링크를 하나로 제한한다.
+  activeUserId   String?   @unique @map("active_user_id") @db.Char(36)
+  tokenHash      String    @unique @map("token_hash") @db.Char(64)
+  // NULL은 운영자 CLI 발급.
+  issuedBy       String?   @map("issued_by") @db.Char(36)
+  issuedTenantId String?   @map("issued_tenant_id") @db.Char(36)
+  expiresAt      DateTime  @map("expires_at") @db.DateTime(3)
+  usedAt         DateTime? @map("used_at") @db.DateTime(3)
+  revokedAt      DateTime? @map("revoked_at") @db.DateTime(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId])
+  @@map("password_reset_token")
+}
+
+// ---- platform: 전역. app_user와 관계가 없다 ----
+
+model PlatformAdmin {
+  id           String        @id @default(uuid(7)) @db.Char(36)
+  email        String        @unique @db.VarChar(254)
+  passwordHash String        @map("password_hash") @db.VarChar(255)
+  status       AccountStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.DateTime(3)
+
+  sessions           PlatformSession[]
+  invitations        UserInvitation[]
+  idempotencyRecords PlatformIdempotencyRecord[]
+
+  @@map("platform_admin")
+}
+
+model PlatformSession {
+  id                String    @id @default(uuid(7)) @db.Char(36)
+  adminId           String    @map("admin_id") @db.Char(36)
+  environment       String    @db.VarChar(32)
+  userAgent         String?   @map("user_agent") @db.VarChar(255)
+  idleExpiresAt     DateTime  @map("idle_expires_at") @db.DateTime(3)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.DateTime(3)
+  lastRefreshedAt   DateTime  @map("last_refreshed_at") @db.DateTime(3)
+  revokedAt         DateTime? @map("revoked_at") @db.DateTime(3)
+  revokeReason      String?   @map("revoke_reason") @db.VarChar(32)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  admin         PlatformAdmin          @relation(fields: [adminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  refreshTokens PlatformRefreshToken[]
+
+  @@index([adminId, revokedAt, createdAt])
+  @@map("platform_session")
+}
+
+model PlatformRefreshToken {
+  sessionId String    @map("session_id") @db.Char(36)
+  id        String    @default(uuid(7)) @db.Char(36)
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  rotatedAt DateTime? @map("rotated_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  session PlatformSession @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([sessionId, id])
+  @@map("platform_refresh_token")
+}
+
+// ---- tenancy ----
+
+model Tenant {
+  id                 String       @id @default(uuid(7)) @db.Char(36)
+  code               String       @unique @db.VarChar(64)
+  name               String       @db.VarChar(100)
+  type               TenantType   @default(NORMAL)
+  status             TenantStatus @default(ACTIVE)
+  // NULL이면 기본값. 강화 방향으로만 바꾸는 검사는 애플리케이션이 한다.
+  sessionIdleMinutes Int?         @map("session_idle_minutes")
+  passwordMinLength  Int?         @map("password_min_length")
+  version            Int          @default(0)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy          String?      @map("created_by") @db.Char(36)
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedBy          String?      @map("updated_by") @db.Char(36)
+
+  sessions    AuthSession[]
+  memberships Membership[]
+  companies   Company[]
+  roles       Role[]
+  auditLogs   AuditLog[]
+
+  @@map("tenant")
+}
+
+model Membership {
+  tenantId  String        @map("tenant_id") @db.Char(36)
+  id        String        @default(uuid(7)) @db.Char(36)
+  userId    String        @map("user_id") @db.Char(36)
+  status    AccountStatus @default(ACTIVE)
+  version   Int           @default(0)
+  createdAt DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy String?       @map("created_by") @db.Char(36)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedBy String?       @map("updated_by") @db.Char(36)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user               AppUser             @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  roleAssignments    RoleAssignment[]
+  sentInvitations    UserInvitation[]
+  idempotencyRecords IdempotencyRecord[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, userId])
+  // 로그인·갱신 때 사용자의 멤버십 조회.
+  @@index([userId])
+  @@map("membership")
+}
+
+model Company {
+  tenantId  String        @map("tenant_id") @db.Char(36)
+  id        String        @default(uuid(7)) @db.Char(36)
+  code      String        @db.VarChar(64)
+  name      String        @db.VarChar(100)
+  status    AccountStatus @default(ACTIVE)
+  version   Int           @default(0)
+  createdAt DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy String?       @map("created_by") @db.Char(36)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedBy String?       @map("updated_by") @db.Char(36)
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  roleAssignments RoleAssignment[]
+  auditLogs       AuditLog[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("company")
+}
+
+// ---- access ----
+
+model Role {
+  tenantId  String   @map("tenant_id") @db.Char(36)
+  id        String   @default(uuid(7)) @db.Char(36)
+  code      String   @db.VarChar(64)
+  name      String   @db.VarChar(100)
+  template  String?  @db.VarChar(32)
+  version   Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy String?  @map("created_by") @db.Char(36)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedBy String?  @map("updated_by") @db.Char(36)
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  permissions RolePermission[]
+  assignments RoleAssignment[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("role")
+}
+
+// 권한 코드는 코드 상수이며 테이블이 없다.
+model RolePermission {
+  tenantId       String @map("tenant_id") @db.Char(36)
+  roleId         String @map("role_id") @db.Char(36)
+  permissionCode String @map("permission_code") @db.VarChar(64)
+
+  role Role @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, roleId, permissionCode])
+  @@map("role_permission")
+}
+
+// 회수는 행 삭제다. 이력은 audit_log에 남긴다.
+model RoleAssignment {
+  tenantId     String    @map("tenant_id") @db.Char(36)
+  id           String    @default(uuid(7)) @db.Char(36)
+  membershipId String    @map("membership_id") @db.Char(36)
+  roleId       String    @map("role_id") @db.Char(36)
+  scopeType    ScopeType @map("scope_type")
+  companyId    String?   @map("company_id") @db.Char(36)
+  // 'TENANT' 또는 'COMPANY:<id>'. company_id가 NULL이어도 중복을 막는다.
+  scopeKey     String    @map("scope_key") @db.VarChar(44)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy    String?   @map("created_by") @db.Char(36)
+
+  membership Membership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  role       Role       @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  company    Company?   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, membershipId, roleId, scopeKey])
+  @@index([tenantId, roleId])
+  @@index([tenantId, companyId])
+  @@map("role_assignment")
+}
+
+// ---- identity: 테넌트 ----
+
+model UserInvitation {
+  tenantId                 String           @map("tenant_id") @db.Char(36)
+  id                       String           @default(uuid(7)) @db.Char(36)
+  email                    String           @db.VarChar(254)
+  // 대기 중에만 email과 같은 값이다. UNIQUE로 같은 대상의 대기 초대를 하나로 제한한다.
+  pendingEmail             String?          @map("pending_email") @db.VarChar(254)
+  tokenHash                String           @unique @map("token_hash") @db.Char(64)
+  // 부여할 역할·범위. 사용 시점에 다시 검사한다.
+  grants                   Json
+  status                   InvitationStatus @default(PENDING)
+  expiresAt                DateTime         @map("expires_at") @db.DateTime(3)
+  // 발급자는 둘 중 하나다. 테넌트 멤버 또는 플랫폼 관리자(테넌트의 첫 관리자 초대).
+  invitedBy                String?          @map("invited_by") @db.Char(36)
+  invitedByPlatformAdminId String?          @map("invited_by_platform_admin_id") @db.Char(36)
+  acceptedUserId           String?          @map("accepted_user_id") @db.Char(36)
+  createdAt                DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+
+  inviter       Membership?    @relation(fields: [tenantId, invitedBy], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  platformAdmin PlatformAdmin? @relation(fields: [invitedByPlatformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  acceptedUser  AppUser?       @relation(fields: [acceptedUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, pendingEmail])
+  @@index([tenantId, invitedBy])
+  @@index([invitedByPlatformAdminId])
+  @@index([acceptedUserId])
+  @@map("user_invitation")
+}
+
+// ---- audit: 추가 전용 ----
+
+// 전역 인증 이벤트. 참조 대상이 지워지거나 없어도 남도록 FK를 두지 않는다.
+model AuthEvent {
+  id          String   @id @default(uuid(7)) @db.Char(36)
+  occurredAt  DateTime @default(now()) @map("occurred_at") @db.DateTime(3)
+  type        String   @db.VarChar(48)
+  userId      String?  @map("user_id") @db.Char(36)
+  tenantId    String?  @map("tenant_id") @db.Char(36)
+  sessionId   String?  @map("session_id") @db.Char(36)
+  environment String   @db.VarChar(32)
+  traceId     String?  @map("trace_id") @db.Char(36)
+  detail      Json?
+
+  @@index([userId, occurredAt])
+  @@map("auth_event")
+}
+
+model AuditLog {
+  tenantId   String   @map("tenant_id") @db.Char(36)
+  id         String   @default(uuid(7)) @db.Char(36)
+  companyId  String?  @map("company_id") @db.Char(36)
+  // 사용자 또는 플랫폼 관리자. 두 테이블을 가리키므로 FK가 없다.
+  actorId    String?  @map("actor_id") @db.Char(36)
+  action     String   @db.VarChar(64)
+  targetType String   @map("target_type") @db.VarChar(32)
+  targetId   String   @map("target_id") @db.Char(36)
+  changes    Json?
+  reason     String?  @db.VarChar(500)
+  traceId    String?  @map("trace_id") @db.Char(36)
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.DateTime(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  company Company? @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@index([tenantId, occurredAt, id])
+  @@index([tenantId, companyId])
+  @@map("audit_log")
+}
+
+// ---- idempotency ----
+
+model IdempotencyRecord {
+  tenantId       String   @map("tenant_id") @db.Char(36)
+  userId         String   @map("user_id") @db.Char(36)
+  idempotencyKey String   @map("idempotency_key") @db.Char(36)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  resourceId     String?  @map("resource_id") @db.Char(36)
+  statusCode     Int      @map("status_code")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  membership Membership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, userId, idempotencyKey])
+  @@map("idempotency_record")
+}
+
+model PlatformIdempotencyRecord {
+  platformAdminId String   @map("platform_admin_id") @db.Char(36)
+  idempotencyKey  String   @map("idempotency_key") @db.Char(36)
+  requestHash     String   @map("request_hash") @db.Char(64)
+  resourceId      String?  @map("resource_id") @db.Char(36)
+  statusCode      Int      @map("status_code")
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  admin PlatformAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([platformAdminId, idempotencyKey])
+  @@map("platform_idempotency_record")
 }
