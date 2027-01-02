@@ -2,7 +2,7 @@
 
 Multi-tenant ERP system for small and medium-sized businesses
 
-중소기업용 멀티테넌트 ERP. 현재는 **개발 기반 단계**이며 시작 화면과 health API만 있다. 업무 기능은 없다.
+중소기업용 멀티테넌트 ERP. **개발 기반 단계를 마쳤고** 시작 화면과 health API만 있다. 업무 기능은 없다.
 
 ## 기술 구성
 
@@ -158,7 +158,7 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 
 ## 문서
 
-개발 규칙: [AGENTS.md](AGENTS.md)
+개발 규칙: [AGENTS.md](AGENTS.md) · 환경 구성 요약: [ERP_개발환경_구성요약.txt](ERP_개발환경_구성요약.txt)
 
 | 설계 문서 | 내용 |
 | --- | --- |
