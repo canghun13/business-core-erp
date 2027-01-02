@@ -34,10 +34,11 @@
     "test:backup": "node --test scripts/backup-db.test.mjs",
     "backup:db": "node scripts/backup-db.mjs",
     "test:migrate": "node --test --test-timeout=120000 scripts/migrate.test.mjs",
+    "test:auth-secret": "node --test scripts/auth-secret.test.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "test:restore": "node --test --test-timeout=60000 scripts/restore-db.test.mjs",
     "restore:db": "node scripts/restore-db.mjs",
-    "check": "npm run format:check && npm run check:docs && npm run test:ci-scope && npm run test:backup && npm run test:migrate && npm run test:restore && npm run lint && npm run typecheck && npm run build && npm run check:api-types && npm test"
+    "check": "npm run format:check && npm run check:docs && npm run test:ci-scope && npm run test:backup && npm run test:migrate && npm run test:restore && npm run test:auth-secret && npm run lint && npm run typecheck && npm run build && npm run check:api-types && npm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

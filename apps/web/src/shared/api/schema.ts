@@ -14,6 +14,41 @@ export interface ProblemDetails {
   errors: ProblemFieldError[];
 }
 
+export interface LoginRequest {
+  /**
+   * @format email
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * @format password
+   * @maxLength 128
+   */
+  password: string;
+}
+
+export interface SessionUser {
+  /** @format uuid */
+  id: string;
+  displayName: string;
+  kind: "NORMAL" | "DEMO";
+}
+
+export interface SessionMembership {
+  /** @format uuid */
+  tenantId: string;
+  tenantName: string;
+}
+
+export interface SessionResponse {
+  accessToken: string;
+  expiresIn: number;
+  user: SessionUser;
+  /** @format uuid */
+  tenantId: string | null;
+  memberships: SessionMembership[];
+}
+
 export namespace Health {
   /**
    * No description
@@ -48,7 +83,31 @@ export namespace Health {
   }
 }
 
+export namespace Api {
+  /**
+   * No description
+   * @tags auth
+   * @name AuthControllerLogin
+   * @request POST:/api/v1/auth/login
+   */
+  export namespace AuthControllerLogin {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = LoginRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = SessionResponse;
+  }
+}
+
 export interface ApiEndpoints {
+  '/api/v1/auth/login': {
+    post: {
+      params: Api.AuthControllerLogin.RequestParams;
+      query: Api.AuthControllerLogin.RequestQuery;
+      body: Api.AuthControllerLogin.RequestBody;
+      response: Api.AuthControllerLogin.ResponseBody;
+    };
+  };
   '/health/live': {
     get: {
       params: Health.HealthControllerLive.RequestParams;

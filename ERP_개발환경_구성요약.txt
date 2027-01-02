@@ -11,7 +11,8 @@ ERP 개발환경 구성요약
 1. 개발 기반 상태 (2단계)
 --------------------------
 상태: 완료. 업무 모듈 착수 전 조건(V1·V2·V4)을 충족했다.
-현재 있는 것은 시작 화면과 health API뿐이며 업무 기능은 없다.
+2단계 시점에는 시작 화면과 health API뿐이었다. 지금도 업무 기능은 없다
+(3단계 인증의 진행 상태는 11절).
 
 V1  TiDB 버전·기능: 확인 완료.
 V2  Prisma 호환: 통과. 단 DECIMAL 증감·비교에 제한을 둔다(ADR-0014).
@@ -80,8 +81,10 @@ API 문서 화면: API_DOCS_ENABLED=true일 때 http://localhost:3000/api/docs
 ----------------
 도구     SOPS 3.13.3 + age 1.4.0 (ADR-0007)
 보관     Private 저장소 erp-secrets의 암호화 파일. erp_dev 접속값은 dev.env,
-         환경별 JWT_SECRET은 인증 구현 때 만든다(지금 없음).
-         Render Dashboard에는 같은 값을 둔다(JWT_SECRET은 U9 해결 뒤).
+         환경별 JWT_SECRET은 <환경>.env(지금은 home.env). 만들기:
+         node scripts/auth-secret.mjs <환경> (있으면 교체하지 않음)
+         순서: erp-secrets pull → 없을 때만 생성 → 커밋·푸시 (09 11절)
+         Render Dashboard에는 erp_dev 값을 둔다(public 키는 U9 해결 뒤).
 root     어디에도 저장하지 않는다. 관리자 작업과 수동 마이그레이션 때 입력한다.
 키       PC마다 독립 키. 개인키는 옮기지 않고, 공개키만 erp-secrets의
          .sops.yaml에 수신자로 등록한다.
@@ -97,6 +100,7 @@ root     어디에도 저장하지 않는다. 관리자 작업과 수동 마이�
 복호화 파일 없이 주입해 실행:
 
     sops exec-env ../erp-secrets/dev.env "npm run test:db"
+    sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run dev"
 
 주입한 환경 변수는 apps/api/.env의 같은 항목보다 우선한다. 주입하지 않은 항목은
 .env 값이 쓰인다.
@@ -231,11 +235,12 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
 상세 상태: docs/architecture/10 2-2절.
 
 인증 상세 설계 완료 (docs/architecture/11-identity-design.md)
-1단계 공통 기반 구현 (DB 없음). 인증 API·세션 처리는 미구현
-2단계 스키마 적용·검증 완료 (docs/architecture/10). 3단계 로그인·세션은 미구현
+1단계 공통 기반 구현 (DB 없음)
+2단계 스키마 적용·검증 완료 (docs/architecture/10)
+3단계 로그인·세션 발급 구현·검증. 갱신·로그아웃·me·운영자 CLI는 미구현
     ADR-0003  채택: Partitioned refresh 쿠키, 미지원 브라우저는 재로그인
-    U2        일부 구현 (환경별 토큰 거부). 세션 환경 확인은 구현 후
-    U28       지연 계산 구현. 로그인 API 연결 후 확인
+    U2        일부 구현 (환경별 토큰 거부, 세션에 환경 저장). 세션 거부는 미구현
+    U28       일부 해결 (로그인에 적용, 동시 요청 우회 보완. 메모리 저장)
 
 미해결
     U9        Render에서 로그인 전 요청의 사용자 구분 (U17은 U9로 통합).
@@ -255,7 +260,7 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
     U4   계정 REQUIRE 설정, 테이블 단위 권한
     U5   회사 PC와 Linux의 암호화 파일 사용
     U8   Jest 계열 개발 도구의 취약점 권고
-    U11  요청 검증 방식 결정, 실제 업무 API의 타입 생성
+    U11  경로 매개변수가 있는 실제 API의 타입 생성
     U12  오류 code 목록, web의 실행 중 응답 검증
     U13  npm install의 lockfile 항목 삭제 (다음 의존성 변경 때 종료 판단)
     U16  Render 배포 동작 일부

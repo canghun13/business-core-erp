@@ -1,9 +1,18 @@
-import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import { PrismaClient } from '../generated/prisma/client.js';
+import { PrismaClient, type Prisma } from '../generated/prisma/client.js';
 import type { AppConfig, DatabaseConfig } from './config.js';
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
+
+/** 트랜잭션 안팎에서 같은 repository 코드를 쓴다. */
+export type Db = Prisma.TransactionClient;
 
 function parseUrl(value: string): URL {
   try {
@@ -61,6 +70,12 @@ export class Database implements OnApplicationShutdown {
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.client = config.database ? createClient(poolOptions(config.database)) : null;
+  }
+
+  /** repository만 쓴다. */
+  get prisma(): PrismaClient {
+    if (!this.client) throw new ServiceUnavailableException({ code: 'DATABASE_UNAVAILABLE' });
+    return this.client;
   }
 
   async isReachable(): Promise<boolean> {

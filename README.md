@@ -139,11 +139,11 @@ DB 통합 테스트는 접속 정보를 `apps/api/.env`(또는 셸 환경 변수
 npm run test:db
 ```
 
-`identity-schema.db-test.ts`는 인증 업무 테이블에 테스트 행을 쓰고 자기 행만 지운다. 나머지 연결 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 업무 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
+`identity-schema.db-test.ts`와 `identity-login.db-test.ts`는 인증 업무 테이블에 테스트 행을 쓰고 자기 행만 지운다. 나머지 연결 테스트는 TLS·인증서 검증, 서버 버전, DB 접근, 권한 조회, Prisma 타입, 연결 종료, `/health/ready` 응답을 읽기 전용으로 확인한다([검증 기록](docs/architecture/10-verification-plan.md)). `DATABASE_SSL=true`여야 하며, 이 값은 Prisma CLI의 인증서 검증도 켠다. 접속 계정은 root가 아니라 업무 계정(`erp_dev`)을 쓴다. 테이블이 생긴 뒤의 테스트는 [격리 규칙](docs/architecture/09-operations.md#6-데이터-격리)을 따른다.
 
 ### 인증정보
 
-공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 업무 계정 `erp_dev`와 환경별 `JWT_SECRET`(인증 구현 때 생성)만 저장하며 집·회사·Render가 이 값을 함께 쓴다([ADR-0010](docs/adr/0010-single-business-db-account.md), [보관 범위](docs/architecture/09-operations.md#보관-범위)). root는 관리자 작업과 수동 마이그레이션에만 쓰고 저장하지 않는다. 이 저장소에는 암호화 파일도 넣지 않는다.
+공유하는 인증정보는 SOPS 3.13.3과 age 1.4.0으로 암호화해 Private 저장소 `erp-secrets`에 둔다([ADR-0007](docs/adr/0007-credential-management-sops-age.md)). `erp-secrets`에는 업무 계정 `erp_dev`와 환경별 `JWT_SECRET`만 저장한다. `erp_dev`는 집·회사·Render가 함께 쓰고 `JWT_SECRET`은 환경마다 다르다([ADR-0010](docs/adr/0010-single-business-db-account.md), [보관 범위](docs/architecture/09-operations.md#보관-범위)). root는 관리자 작업과 수동 마이그레이션에만 쓰고 저장하지 않는다. 이 저장소에는 암호화 파일도 넣지 않는다.
 
 1. SOPS와 age를 설치한다. Windows는 `winget install SecretsOPerationS.SOPS`, `winget install FiloSottile.age` 후 터미널을 새로 연다.
 2. PC마다 키를 한 번 만든다. CMD 예: `mkdir "%APPDATA%\sops\age"` 후 `age-keygen -o "%APPDATA%\sops\age\keys.txt"`. 폴더나 키가 이미 있으면 그대로 쓴다.
@@ -154,7 +154,7 @@ npm run test:db
 sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 ```
 
-주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다(Windows에서 더미 값으로 확인). 암호화 파일 주입은 집 PC에서만 확인했고([검증 기록](docs/architecture/10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)), 회사 PC에서의 사용과 Linux 실행은 아직 검증하지 않았다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
+주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다(Windows에서 더미 값으로 확인). 암호화 파일 주입은 집 PC에서만 확인했고([검증 기록](docs/architecture/10-verification-plan.md#2026-12-31-집-pc의-인증정보-암호화-파일-주입u5)), 회사 PC에서의 사용과 Linux 실행은 아직 검증하지 않았다. 로그인 API를 켜고 실행하는 방법은 [09의 인증 키](docs/architecture/09-operations.md#인증-키-만들기와-실행)를 따른다. 키 분실과 비밀번호 재발급은 [09 운영](docs/architecture/09-operations.md#11-인증정보와-db-계정)을 따른다.
 
 ## 문서
 

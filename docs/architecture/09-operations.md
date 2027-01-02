@@ -616,10 +616,39 @@ tar -xJf "$F" -C ../erp-tools/mysql-8.4 --strip-components=1 \
 | 인증정보 | 보관 |
 | --- | --- |
 | `erp_dev` | 원본은 `erp-secrets`의 SOPS 암호화 파일 `dev.env`. Render Dashboard에는 같은 값을 둔다 |
-| `JWT_SECRET`(인증 구현 때 생성, 지금 없음) | 환경별 SOPS 암호화 파일로 `erp-secrets`에 둔다. Render Dashboard에는 `public` 값만, U9 해결 뒤에 둔다([11](11-identity-design.md#jwt_secret의-생성과-보관)) |
+| `JWT_SECRET`, `AUTH_ENVIRONMENT` | 환경별 SOPS 암호화 파일 `<환경>.env`로 `erp-secrets`에 둔다. 지금은 `home.env`만 있다. Render Dashboard에는 `public` 값만, U9 해결 뒤에 둔다([11](11-identity-design.md#jwt_secret의-생성과-보관)) |
 | 관리자(root) | 파일, `erp-secrets`, Render, GitHub에 저장하지 않는다 |
 
 주입한 환경 변수는 `apps/api/.env`의 같은 항목보다 우선한다. 우선순위는 항목 단위라서 주입하지 않은 항목은 `.env` 값이 적용된다([검증 기록](10-verification-plan.md#2027-01-01-주입한-환경-변수와-env의-우선순위u5)).
+
+### 인증 키 만들기와 실행
+
+키는 환경마다 한 번만 만들고 계속 재사용한다. 두 PC 모두 `erp-secrets`를 이 저장소 옆 폴더에 둔다. 아래는 이 저장소 루트에서 실행한다.
+
+1. **받기:** `git -C ../erp-secrets pull --ff-only`. `<환경>.env`가 이미 있으면 만들지 않고 그대로 쓴다.
+2. **만들기(파일이 없을 때만):** 자기 환경 이름으로 실행한다. 파일이 있으면 [스크립트](../../scripts/auth-secret.mjs)가 거부하며 값을 바꾸지 않는다. 스크립트는 내 PC의 파일만 보므로 1번을 먼저 한다.
+
+   ```text
+   node scripts/auth-secret.mjs office
+   ```
+
+3. **동기화:** 만든 파일을 `erp-secrets`에 커밋해 푸시한다. 다른 PC는 1번으로 받는다. 받기 전의 PC에는 그 파일이 없다.
+
+   ```text
+   git -C ../erp-secrets add office.env
+   git -C ../erp-secrets commit -m "office 인증 키 추가"
+   git -C ../erp-secrets push
+   ```
+
+암호화 파일은 `.sops.yaml`의 두 PC 공개키를 수신자로 가지므로 옮겨 적거나 다시 암호화하지 않는다. 수신자를 바꾸면 `dev.env`뿐 아니라 **모든 `.env` 파일**에 `sops updatekeys`를 실행한다.
+
+DB 접속값과 함께 주입해 실행한다. [with-auth.mjs](../../scripts/with-auth.mjs)가 두 번째 `sops exec-env`를 맡는다(PowerShell 5.1에서 중첩 따옴표가 깨지기 때문이다).
+
+```text
+sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run dev"
+```
+
+`home`은 집 PC, `office`는 회사 PC가 쓴다. `public`은 [U9](11-identity-design.md#공개-로그인-차단u9) 해결 전에는 만들거나 Render에 넣지 않는다.
 
 ### 수동 마이그레이션
 

@@ -12,14 +12,15 @@ import { ProblemFilter, RetryableException } from '../src/common/problem.filter.
 import { BodyPipe, fields } from '../src/common/validation.js';
 import { authEnv, ORIGIN } from './auth-env.js';
 
+// 아직 구현하지 않은 인증 경로. 로그인은 실제 핸들러가 있다.
 const ROUTES = [
-  '/api/v1/auth/login',
   '/api/v1/auth/demo-login',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
   '/api/v1/auth/password/change',
   '/api/v1/platform/auth/login',
 ];
+const LOGIN = '/api/v1/auth/login';
 const csrf = { origin: ORIGIN, 'x-requested-with': 'erp-web' };
 
 let app: NestFastifyApplication | undefined;
@@ -64,13 +65,20 @@ describe('인증이 꺼진 상태', () => {
     ['운영에서 U9 차단', authEnv({ NODE_ENV: 'production' })],
   ])('%s: 인증 경로는 404이고 핸들러에 닿지 않는다', async (_, env) => {
     await start(env);
-    for (const url of ROUTES) expect((await post(url)).statusCode).toBe(404);
+    for (const url of [LOGIN, ...ROUTES]) expect((await post(url)).statusCode).toBe(404);
     expect((await get('/api/v1/auth/me')).statusCode).toBe(404);
     expect(handled).toBe(0);
     expect((await get('/api/v1/things')).statusCode).toBe(200);
   });
 
-  it('실제 API에는 인증 경로가 없다', async () => {
+  it('실제 API의 인증 경로는 로그인뿐이고 설정이 없으면 404다', async () => {
+    app = await createApp(loadConfig({ NODE_ENV: 'test', CORS_ORIGINS: ORIGIN }));
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    expect((await post(LOGIN, csrf, '{}')).statusCode).toBe(404);
+  });
+
+  it('인증이 켜져도 구현하지 않은 경로는 없다', async () => {
     app = await createApp(loadConfig(authEnv()));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
@@ -92,7 +100,7 @@ describe('시연 로그인 경로', () => {
 describe('CSRF', () => {
   it('Origin과 커스텀 헤더가 모두 맞아야 핸들러에 닿는다', async () => {
     await start(authEnv());
-    const response = await post('/api/v1/auth/login');
+    const response = await post('/api/v1/auth/password/change');
     expect(response.statusCode).toBe(200);
     expect(response.headers['access-control-allow-origin']).toBe(ORIGIN);
   });
@@ -169,7 +177,7 @@ describe('요청 묶음', () => {
       expect((await app!.inject({ method: 'OPTIONS', url, headers })).statusCode).toBe(204);
     }
     expect((await get('/api/v1/things')).statusCode).toBe(200);
-    expect((await post('/api/v1/auth/login')).statusCode).toBe(200);
+    expect((await post('/api/v1/auth/password/change')).statusCode).toBe(200);
   });
 
   it('익명, 비밀번호 20, 세션 120은 서로 따로 센다', async () => {
