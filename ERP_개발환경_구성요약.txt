@@ -237,12 +237,15 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
 인증 상세 설계 완료 (docs/architecture/11-identity-design.md)
 1단계 공통 기반 구현 (DB 없음)
 2단계 스키마 적용·검증 완료 (docs/architecture/10)
-3단계 로그인·갱신·로그아웃·me 구현·검증. 운영자 CLI·web 화면은 미구현
+3단계 로그인·갱신·로그아웃·me·운영자 CLI 구현·검증. web 화면은 미구현
+    실제 초기 계정 구성 완료 (PowerShell, 2027-01-02). 로그인은 미확인
+    계정 구성: sops exec-env ../erp-secrets/dev.env "npm run operator -- help"
     ADR-0003  채택: Partitioned refresh 쿠키, 미지원 브라우저는 재로그인
     U2        해결 (갱신·인증 요청에서 다른 환경의 세션 거부)
-    U28       일부 해결 (로그인에 적용, 동시 요청 우회 보완. 메모리 저장)
 
 미해결
+    U28       로그인 제한: 재기동 초기화, CLI 재설정은 API 지연을 못 지움
+    U29       test:migrate 1건이 집 PC에서 120초 제한에 걸림
     U9        Render에서 로그인 전 요청의 사용자 구분 (U17은 U9로 통합).
               해결 전에는 공개 로그인을 켜지 않는다(로컬 구현·테스트는 가능).
               Render 문의 예정(미발송), ADR-0015 제안 상태
@@ -260,7 +263,6 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
     U4   계정 REQUIRE 설정, 테이블 단위 권한
     U5   회사 PC와 Linux의 암호화 파일 사용
     U8   Jest 계열 개발 도구의 취약점 권고
-    U11  경로 매개변수가 있는 실제 API의 타입 생성
     U12  오류 code 목록, web의 실행 중 응답 검증
     U13  npm install의 lockfile 항목 삭제 (다음 의존성 변경 때 종료 판단)
     U16  Render 배포 동작 일부

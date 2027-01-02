@@ -1,7 +1,9 @@
 // 배정과 역할 권한에서 유효 권한·범위를 계산한다(11의 6절). 요청마다 읽고 캐시하지 않는다.
-import { Injectable } from '@nestjs/common';
+import { randomUUIDv7 } from 'node:crypto';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { TenantScope } from '../common/auth/access.js';
 import type { Db } from '../common/database.js';
+import { ROLE_TEMPLATES, type RoleTemplate } from './permissions.js';
 
 export interface Grants {
   /** TENANT 범위 배정이 있으면 모든 기업이 범위 안이다. */
@@ -13,6 +15,49 @@ export interface Grants {
 
 @Injectable()
 export class AccessService {
+  /** 테넌트의 기본 역할. 없으면 템플릿의 권한으로 만든다. */
+  async ensureTemplateRole(
+    db: Db,
+    { tenantId }: TenantScope,
+    template: RoleTemplate,
+  ): Promise<string> {
+    const { code, name, permissions } = ROLE_TEMPLATES[template];
+    const found = await db.role.findUnique({
+      where: { tenantId_code: { tenantId, code } },
+      select: { id: true },
+    });
+    if (found) return found.id;
+    const id = randomUUIDv7();
+    const now = new Date();
+    await db.role.createMany({
+      data: [{ tenantId, id, code, name, template, createdAt: now, updatedAt: now }],
+    });
+    await db.rolePermission.createMany({
+      data: permissions.map((permissionCode) => ({ tenantId, roleId: id, permissionCode })),
+    });
+    return id;
+  }
+
+  /** TENANT 범위로 배정한다. 이 테넌트에 없는 역할이면 404. */
+  async assignTenantRoles(
+    db: Db,
+    { tenantId }: TenantScope,
+    membershipId: string,
+    roleIds: string[],
+  ): Promise<void> {
+    const found = await db.role.count({ where: { tenantId, id: { in: roleIds } } });
+    if (found !== roleIds.length) throw new NotFoundException();
+    await db.roleAssignment.createMany({
+      data: roleIds.map((roleId) => ({
+        tenantId,
+        membershipId,
+        roleId,
+        scopeType: 'TENANT' as const,
+        scopeKey: 'TENANT',
+      })),
+    });
+  }
+
   async grants(db: Db, { tenantId }: TenantScope, membershipId: string): Promise<Grants> {
     const rows = await db.$queryRaw<
       { scopeType: string; companyId: string | null; permissionCode: string | null }[]

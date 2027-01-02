@@ -359,7 +359,7 @@ describe('질의 수와 실행 계획', () => {
       const service = new LoginService(
         config,
         new IdentityRepository({ prisma: logged } as unknown as Database),
-        new TenancyService(),
+        new TenancyService({ prisma: logged } as unknown as Database),
         new AuditService(),
         createPasswordHasher(),
         createLoginThrottle(),

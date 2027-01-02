@@ -518,7 +518,7 @@ describe('질의 수와 실행 계획', () => {
       logged.$on('query', (event) => queries.push(event));
       const wrapper = { prisma: logged } as unknown as Database;
       const repository = new IdentityRepository(wrapper);
-      const tenancy = new TenancyService();
+      const tenancy = new TenancyService(wrapper);
       const service = new SessionService(
         config,
         wrapper,

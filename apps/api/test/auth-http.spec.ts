@@ -12,14 +12,18 @@ import { ProblemFilter, RetryableException } from '../src/common/problem.filter.
 import { BodyPipe, fields } from '../src/common/validation.js';
 import { authEnv, ORIGIN } from './auth-env.js';
 
-// 아직 구현하지 않은 인증 경로. 로그인·갱신·로그아웃·me는 실제 핸들러가 있다.
-const ROUTES = [
-  '/api/v1/auth/demo-login',
-  '/api/v1/auth/password/change',
-  '/api/v1/platform/auth/login',
-];
+// 아직 구현하지 않은 인증 경로. 나머지는 실제 핸들러가 있다.
+const ROUTES = ['/api/v1/auth/demo-login', '/api/v1/platform/auth/login'];
 const LOGIN = '/api/v1/auth/login';
-const IMPLEMENTED = [LOGIN, '/api/v1/auth/refresh', '/api/v1/auth/logout'];
+const IMPLEMENTED = [
+  LOGIN,
+  '/api/v1/auth/refresh',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/password/change',
+  '/api/v1/auth/password-reset/complete',
+  '/api/v1/auth/invitations/inspect',
+  '/api/v1/auth/invitations/accept',
+];
 const csrf = { origin: ORIGIN, 'x-requested-with': 'erp-web' };
 
 let app: NestFastifyApplication | undefined;
@@ -99,7 +103,7 @@ describe('시연 로그인 경로', () => {
 describe('CSRF', () => {
   it('Origin과 커스텀 헤더가 모두 맞아야 핸들러에 닿는다', async () => {
     await start(authEnv());
-    const response = await post('/api/v1/auth/password/change');
+    const response = await post('/api/v1/platform/auth/login');
     expect(response.statusCode).toBe(200);
     expect(response.headers['access-control-allow-origin']).toBe(ORIGIN);
   });
@@ -177,14 +181,14 @@ describe('요청 묶음', () => {
       expect((await app!.inject({ method: 'OPTIONS', url, headers })).statusCode).toBe(204);
     }
     expect((await get('/api/v1/things')).statusCode).toBe(200);
-    expect((await post('/api/v1/auth/password/change')).statusCode).toBe(200);
+    expect((await post('/api/v1/platform/auth/login')).statusCode).toBe(200);
   });
 
   it('익명, 비밀번호 20, 세션 120은 서로 따로 센다', async () => {
     await start(config());
     await exhaust(() => get('/api/v1/things'), 1);
     await exhaust(() => post('/api/v1/auth/login'), 20);
-    expect((await post('/api/v1/auth/password/change')).statusCode).toBe(429);
+    expect((await post('/api/v1/platform/auth/login')).statusCode).toBe(429);
     await exhaust(() => post('/api/v1/auth/refresh'), 120);
     expect((await post('/api/v1/auth/logout')).statusCode).toBe(429);
   }, 30_000);
@@ -204,7 +208,7 @@ describe('요청 묶음', () => {
     const { auth } = await start(config());
     const token = issueAccessToken(auth!, 'erp-api', subject(1));
     const headers = { ...csrf, authorization: `Bearer ${token}` };
-    await exhaust(() => post('/api/v1/auth/password/change', headers), 20);
+    await exhaust(() => post('/api/v1/platform/auth/login', headers), 20);
   });
 
   it('위조·다른 환경·다른 audience 토큰은 익명으로 센다', async () => {

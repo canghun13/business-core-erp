@@ -1,6 +1,6 @@
 # 11. 인증(Identity) 상세 설계
 
-상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)를 구현했고, 2단계(스키마)는 [적용하고 확인했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 3단계는 [로그인](10-verification-plan.md#2027-01-02-로그인세션-발급-구현)과 [갱신·로그아웃·`me`](10-verification-plan.md#2027-01-02-갱신로그아웃me-구현)를 구현했고 운영자 CLI가 남았다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 구현하지 않은 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
+상태: **설계 확정(2027-01-02). [구현 순서](#12-구현-순서와-완료-기준) 1단계(DB 없는 공통 기반)를 구현했고, 2단계(스키마)는 [적용하고 확인했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 3단계([로그인](10-verification-plan.md#2027-01-02-로그인세션-발급-구현), [갱신·로그아웃·`me`](10-verification-plan.md#2027-01-02-갱신로그아웃me-구현), [운영자 CLI](10-verification-plan.md#2027-01-02-운영자-cli와-계정-링크-구현))를 구현했고 5·6단계의 일부를 먼저 만들었다.** 원칙은 [04](04-security-and-access.md), 쿠키 방식은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 격리는 [03](03-tenancy-and-data.md)을 따른다. 구현하지 않은 동작과 성능 수치는 구현·측정 전이며 [13절](#13-검증-기준)의 시험으로 확인한다. 남은 미확정 사항은 [14절](#14-미확정-사항)에 있다. **설계 확정은 동작 검증이 아니다.**
 
 ## 1. 범위와 모듈
 
@@ -516,6 +516,29 @@
 - `companyId`가 없는 경로의 권한은 `TENANT` 범위 배정만 인정한다.
 - `me`는 `user`, `tenant`, `companies`(활성, 100개까지), `permissions.tenant`, `permissions.companies`를 돌려준다.
 - `DEMO` 계정의 세션은 시연 로그인(7단계) 전까지 거부한다.
+
+### 3단계의 운영자 CLI와 계정 링크(2027-01-02)
+
+[운영자 CLI](09-operations.md#운영자-cli)와 초대 수락·비밀번호 재설정·변경, 테넌트 관리자의 재설정 링크 API를 구현하고 단위 시험과 TiDB 통합 시험으로 확인했다([기록](10-verification-plan.md#2027-01-02-운영자-cli와-계정-링크-구현)). 5·6단계에 속한 API 중 이것만 먼저 만들었다. **멤버 초대·조회·비활성화, 역할·배정·기업·설정 API, 플랫폼 API, web 화면은 미구현**이다.
+
+| 위치 | 내용 |
+| --- | --- |
+| [cli](../../apps/api/src/cli) | 명령, 숨김 입력. API와 같은 서비스를 HTTP 없이 쓴다 |
+| [platform](../../apps/api/src/platform) | 플랫폼 관리자, 테넌트 개설, 첫 관리자 초대 |
+| [invitation.service.ts](../../apps/api/src/identity/invitation.service.ts), [password.service.ts](../../apps/api/src/identity/password.service.ts) | 링크 발급·검사·소비, 비밀번호 변경, 계정 상태 |
+
+설계에 없어 구현에서 정한 것:
+
+- 플랫폼 API가 없어 첫 관리자 초대는 CLI가 **활성 플랫폼 관리자를 발급자로 기록**해 만든다. CLI의 권한은 DB 접속값(`erp-secrets`를 열 수 있는 사람)이며 관리자 비밀번호를 다시 묻지 않는다.
+- web 화면이 없어 링크를 쓰는 명령(`invite accept`, `reset-link use`)을 CLI에도 둔다. API와 같은 서비스와 검사를 쓴다.
+- 링크 응답은 web 기준 상대 경로 `path`(`invite#token=…`, `reset-password#token=…`)다. CLI는 `--web`(기본 `CORS_ORIGINS`의 첫 값, 없으면 `http://localhost:5173`)을 앞에 붙이고 터미널에만 출력한다.
+- 멤버가 발급한 초대는 발급 API가 없어 받지 않는다(404).
+- 기본 역할은 첫 초대 때 필요한 템플릿만 만든다.
+- 재설정 링크의 `issued_by`는 발급자의 멤버십 ID다. 사용할 때 발급자의 계정·멤버십·권한, 대상의 소속과 권한 범위를 다시 확인한다. 여러 테넌트에 속한 대상의 링크는 테넌트 관리자가 철회하지도 못한다.
+- `auth_event`에 `PASSWORD_CHANGED`, `RESET_LINK_ISSUED`·`REVOKED`·`USED`, `ACCOUNT_DISABLED`·`ENABLED`, `PLATFORM_ADMIN_CREATED`·`PASSWORD_RESET`을 남기고, CLI의 실행 환경 이름은 `cli`다.
+- CLI에서 링크를 쓰면 실행 중인 API 프로세스의 로그인 지연은 지워지지 않는다(메모리가 다르다). 지연은 최대 5분이다. 8절의 "재설정 완료면 지운다"는 API로 완료할 때만 성립한다.
+- `platform_admin`과 `app_user`는 같은 이메일이어도 별개 계정이며 비밀번호를 따로 정하고 바꾼다.
+- 기존 계정의 초대 수락은 세션을 폐기하지 않는다(비밀번호가 바뀌지 않는다).
 
 ### 공개 로그인 차단(U9)
 
