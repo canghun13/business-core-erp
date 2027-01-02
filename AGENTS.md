@@ -29,8 +29,9 @@
 - `tenantId`는 토큰에서 얻는다. 모든 repository 호출에 `TenantScope`를 전달한다.
 - 업무 테이블의 PK·FK·UNIQUE에 범위 컬럼을 포함한다.
 - 모든 엔드포인트에 권한을 선언한다(기본 거부). 교차 테넌트 404 테스트를 함께 작성한다.
+- U9를 해결하기 전에는 공개 환경의 로그인을 켜지 않는다. 검증하지 않은 클라이언트 IP 헤더를 쓰지 않는다([11](docs/architecture/11-identity-design.md#공개-로그인-차단u9)).
 - 토큰을 web storage에 저장하지 않는다. 비밀값을 커밋·로그·`VITE_*`에 넣지 않는다.
-- 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. `erp-secrets`에는 업무 계정 `erp_dev`만 저장하고 root는 어디에도 저장하지 않는다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
+- 공유하는 인증정보는 SOPS로 암호화해 Private 저장소 `erp-secrets`에만 둔다. `erp-secrets`에는 업무 계정 `erp_dev`와 환경별 `JWT_SECRET`만 저장하고 root는 어디에도 저장하지 않는다. 평문과 age 개인키는 커밋·출력·복사하지 않으며, PC마다 독립 키를 쓴다([09](docs/architecture/09-operations.md#11-인증정보와-db-계정)).
 - DB 계정은 업무 계정 `erp_dev`(DML 전용, 집·회사·Render 공용)와 root뿐이다([ADR-0010](docs/adr/0010-single-business-db-account.md)). root는 관리자 작업과 수동 마이그레이션에만 쓴다. 계정·권한 변경은 사전 확인 후 수행한다.
 
 ### API 계약
@@ -44,7 +45,7 @@
 - 금액·수량에 `number`를 쓰지 않는다. `Prisma.Decimal`과 문자열을 쓴다.
 - `DECIMAL` 열에 Prisma의 `increment`·`decrement`·`multiply`·`divide`와 조건 비교를 쓰지 않는다. 기본은 행 잠금 후 `Prisma.Decimal` 계산과 값 저장이다. 직접 SQL은 바인딩·`CAST`·범위 조건·교차 접근 시험을 갖춘다. 곱셈·나눗셈은 전역 설정을 바꾸지 않고 유효숫자 40자리 복제본으로 한다([ADR-0014](docs/adr/0014-decimal-handling.md)).
 - 확정 거래와 원장은 수정·삭제하지 않고 역거래한다. 예외는 테스트 전용 테넌트의 선택 정리뿐이다.
-- 원장 반영은 업무 확정과 같은 트랜잭션. 부작용 `POST`는 `Idempotency-Key` 필수.
+- 원장 반영은 업무 확정과 같은 트랜잭션. 부작용 `POST`는 `Idempotency-Key` 필수. 예외는 로그인·갱신·로그아웃·비밀번호 요청이며, 토큰·링크가 담긴 응답을 저장하지 않고 회전·일회용 소비·잠금으로 중복을 막는다([02](docs/architecture/02-api-contract.md#5-동시-수정과-멱등성)).
 - 한도 값은 잔액 행을 잠그고 갱신한다. `SUM()` 후 삽입으로 통제하지 않는다.
 - 확정된 원가·전표는 소급 입력에도 고치지 않고 조정 기록을 추가한다.
 - CHECK, 트리거, 저장 프로시저, gap lock에 의존하지 않는다.
