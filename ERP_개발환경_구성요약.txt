@@ -237,25 +237,26 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
 인증 상세 설계 완료 (docs/architecture/11-identity-design.md)
 1단계 공통 기반 구현 (DB 없음)
 2단계 스키마 적용·검증 완료 (docs/architecture/10)
-3단계 로그인·갱신·로그아웃·me·운영자 CLI 구현·검증. web 화면은 미구현
-    실제 초기 계정 구성 완료 (PowerShell, 2027-01-02). 로그인은 미확인
+3단계 로그인·갱신·로그아웃·me·운영자 CLI 구현·검증
+4단계 web 인증 화면·세션 관리 구현·검증 (로컬 Chromium. Firefox·WebKit 미검증)
+    실제 초기 계정 구성 완료 (PowerShell, 2027-01-02). 실제 계정의 로컬 web 로그인 흐름 7단계 통과 (사용자 확인)
     계정 구성: sops exec-env ../erp-secrets/dev.env "npm run operator -- help"
     ADR-0003  채택: Partitioned refresh 쿠키, 미지원 브라우저는 재로그인
     U2        해결 (갱신·인증 요청에서 다른 환경의 세션 거부)
 
 미해결
     U28       로그인 제한: 재기동 초기화, CLI 재설정은 API 지연을 못 지움
-    U29       test:migrate 1건이 집 PC에서 120초 제한에 걸림
+    U29       test:migrate 1건의 소요시간이 집 PC에서 53~120초 이상으로 달라짐
+    U30       web 첫 스크립트 768.15KB(gzip 247.86KB), 500KB 초과 경고 (성능 최적화 대상)
     U9        Render에서 로그인 전 요청의 사용자 구분 (U17은 U9로 통합).
               해결 전에는 공개 로그인을 켜지 않는다(로컬 구현·테스트는 가능).
               Render 문의 예정(미발송), ADR-0015 제안 상태
 
-실제 인증 구현 후 확인
-    - 실제 API의 로그인·갱신·로그아웃, 새로고침 후 유지 (PC·모바일 Chrome)
-    - DB 기반 토큰 회전·동시 트랜잭션, 실제 유예 시간의 재사용 탐지
-    - 공개 환경의 폼 전송 거부, 허용하지 않은 origin 차단
-    - 인증 화면의 CSP 호환성
-    - 필요한 시점에 Firefox, Safari(macOS·iOS)
+실제 인증에서 남은 확인 (로컬 Chromium의 화면 흐름·회전·재사용·CSP는 확인)
+    - 공개 환경의 실제 인증 (교차 사이트 Partitioned 쿠키, origin 차단). U9 뒤
+    - Firefox, WebKit·Safari(macOS·iOS)
+    - 실제 모바일 기기 (Pixel 7 에뮬레이션만 확인)
+    - 회사 PC, Linux
     - Android 타사 쿠키 차단, 삼성 인터넷은 미검증(필수 아님)
 
 그 밖의 미해결·잔여

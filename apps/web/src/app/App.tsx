@@ -3,6 +3,8 @@ import { ConfigProvider } from 'antd';
 import koKR from 'antd/locale/ko_KR';
 import { createBrowserRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { AuthProvider } from '../features/auth/AuthContext';
+import { createBrowserSession } from '../features/auth/createBrowserSession';
 import { env } from '../shared/env';
 import { routes } from './routes';
 
@@ -11,13 +13,18 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } },
 });
 
+// 로그아웃·테넌트 전환 때 조회해 둔 값을 모두 버린다.
+const session = createBrowserSession(() => queryClient.clear());
+
 const router = createBrowserRouter(routes, { basename: env.basePath });
 
 export function App() {
   return (
     <ConfigProvider locale={koKR}>
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <AuthProvider session={session}>
+          <RouterProvider router={router} />
+        </AuthProvider>
       </QueryClientProvider>
     </ConfigProvider>
   );

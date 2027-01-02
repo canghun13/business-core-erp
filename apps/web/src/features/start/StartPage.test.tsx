@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { env } from '../../shared/env';
 import { StartPage } from './StartPage';
 
@@ -24,7 +25,9 @@ function renderWithFetch(fetchImpl: () => Promise<unknown>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <StartPage />
+      <MemoryRouter>
+        <StartPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

@@ -2,6 +2,7 @@
 export default {
   testEnvironment: 'jsdom',
   testMatch: ['<rootDir>/src/**/*.test.{ts,tsx}'],
+  setupFiles: ['<rootDir>/src/test/setup.js'],
   extensionsToTreatAsEsm: ['.ts', '.tsx'],
   moduleNameMapper: { '^(\\.{1,2}/)+(shared/)?env$': '<rootDir>/src/test/env.mock.ts' },
   transform: {

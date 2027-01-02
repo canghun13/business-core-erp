@@ -650,6 +650,24 @@ sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run de
 
 `home`은 집 PC, `office`는 회사 PC가 쓴다. `public`은 [U9](11-identity-design.md#공개-로그인-차단u9) 해결 전에는 만들거나 Render에 넣지 않는다.
 
+### web 로그인과 화면 시험
+
+로컬 로그인은 인증 키를 더해 개발 서버를 실행한 뒤 http://localhost:5173/login 에서 한다.
+
+```text
+sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run dev"
+```
+
+| 시험 | 명령 | 비고 |
+| --- | --- | --- |
+| 화면(DB 없음) | `npm run test:e2e` | CI에서도 실행 |
+| 실제 API·시험 계정 | `sops exec-env ../erp-secrets/dev.env "npm run test:e2e:db"` | DB에 시험 행을 쓰고 지운다. 약 6분 |
+| 실제 계정 | `sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run test:e2e:real"` | 열린 창에 사람이 두 번 로그인한다 |
+
+- 세 가지 모두 3000·4173 포트가 비어 있어야 한다. Chromium은 `npm run e2e:install`로 받은 것을 쓴다.
+- 실제 계정 시험은 시험 실행기를 쓰지 않아 trace·screenshot·video를 만들지 않는다. 비밀번호는 창에만 입력하며 터미널에 붙여 넣지 않는다.
+- 실제 계정 시험은 세션과 인증 이벤트를 만든다. 끝에 로그아웃하며 계정·권한은 바꾸지 않는다.
+
 ### 운영자 CLI
 
 계정과 테넌트의 초기 구성, 복구에 쓴다. 업무 계정 `erp_dev`와 TLS가 아니면 접속하지 않는다. **집·회사·공개 환경이 DB 하나를 함께 쓰므로 여기서 만든 계정은 모든 환경에 있다.**

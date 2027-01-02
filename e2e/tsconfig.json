@@ -4,7 +4,9 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "lib": ["ES2023", "DOM"],
-    "types": ["node"]
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
   },
-  "include": ["csp.ts", "tests", "pages", "playwright.config.ts", "playwright.pages.config.ts"]
+  "include": ["csp.ts", "tests", "pages", "db", "real", "playwright*.config.ts"]
 }
