@@ -188,5 +188,6 @@ sops exec-env <erp-secrets의 암호화 .env 파일> "npm run test:db"
 | [ADR-0011](docs/adr/0011-logical-backup.md) | DB 논리 백업 방식과 보관 정책 |
 | [ADR-0012](docs/adr/0012-migration-auth-relay.md) | root 마이그레이션의 로컬 인증 중계 |
 | [ADR-0013](docs/adr/0013-logical-restore.md) | 논리 백업의 복원 방식 |
+| [ADR-0014](docs/adr/0014-decimal-handling.md) | 금액·수량의 연산·비교·합계 처리 |
 
 > 공개 시연 환경이 제공되면 합성 데이터만 사용한다. 실제 개인정보나 영업정보를 입력하지 않는다.

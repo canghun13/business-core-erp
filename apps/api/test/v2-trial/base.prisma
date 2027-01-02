@@ -1,0 +1,58 @@
+// V2 시험 1단계. 저장소의 실제 스키마가 아니다. 첫 마이그레이션 SQL을 만들 때만 쓴다.
+datasource db {
+  provider     = "mysql"
+  relationMode = "foreignKeys"
+}
+
+model Warehouse {
+  tenantId String @map("tenant_id") @db.Char(36)
+  id       String @default(uuid(7)) @db.Char(36)
+  code     String @db.VarChar(50)
+
+  lines Line[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("test_warehouse")
+}
+
+model Item {
+  tenantId String @map("tenant_id") @db.Char(36)
+  id       String @default(uuid(7)) @db.Char(36)
+  code     String @db.VarChar(50)
+  name     String @db.VarChar(100)
+  version  Int    @default(0)
+
+  balance Balance?
+  lines   Line[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("test_item")
+}
+
+model Balance {
+  tenantId String  @map("tenant_id") @db.Char(36)
+  itemId   String  @map("item_id") @db.Char(36)
+  qty      Decimal @db.Decimal(19, 6)
+
+  item Item @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, itemId])
+  @@map("test_balance")
+}
+
+// tenant_id를 공유하는 필수 참조(item)와 선택 참조(warehouse). 선택 참조는 ID만 NULL을 허용한다.
+model Line {
+  tenantId    String  @map("tenant_id") @db.Char(36)
+  id          String  @default(uuid(7)) @db.Char(36)
+  itemId      String  @map("item_id") @db.Char(36)
+  warehouseId String? @map("warehouse_id") @db.Char(36)
+  qty         Decimal @db.Decimal(19, 6)
+
+  item      Item       @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  warehouse Warehouse? @relation(fields: [tenantId, warehouseId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@map("test_line")
+}

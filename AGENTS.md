@@ -42,6 +42,7 @@
 
 ### 데이터 무결성
 - 금액·수량에 `number`를 쓰지 않는다. `Prisma.Decimal`과 문자열을 쓴다.
+- `DECIMAL` 열에 Prisma의 `increment`·`decrement`·`multiply`·`divide`와 조건 비교를 쓰지 않는다. 기본은 행 잠금 후 `Prisma.Decimal` 계산과 값 저장이다. 직접 SQL은 바인딩·`CAST`·범위 조건·교차 접근 시험을 갖춘다. 곱셈·나눗셈은 전역 설정을 바꾸지 않고 유효숫자 40자리 복제본으로 한다([ADR-0014](docs/adr/0014-decimal-handling.md)).
 - 확정 거래와 원장은 수정·삭제하지 않고 역거래한다. 예외는 테스트 전용 테넌트의 선택 정리뿐이다.
 - 원장 반영은 업무 확정과 같은 트랜잭션. 부작용 `POST`는 `Idempotency-Key` 필수.
 - 한도 값은 잔액 행을 잠그고 갱신한다. `SUM()` 후 삽입으로 통제하지 않는다.
