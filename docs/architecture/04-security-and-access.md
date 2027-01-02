@@ -54,6 +54,7 @@ Node 내장 `crypto.scrypt`를 사용한다(추가 의존성 없음). 시작값 
 GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site**다. 따라서 refresh 쿠키는 third-party 쿠키가 된다. 배포 구성은 유지하고, 해결책은 실제 브라우저 검증(V4) 후 결정한다.
 
 - 검증할 첫 후보: `Secure; HttpOnly; SameSite=None; Partitioned; Path=/api/v1/auth`
+- Chrome·Edge 로컬 조건에서는 제3자 쿠키를 차단해도 세션이 유지됐다. Firefox·Safari·실제 도메인은 미검증이라 V4는 미통과다([기록](10-verification-plan.md#2027-01-02-v4-인증쿠키-로컬-검증db-접속배포-없음)).
 - 동일 사이트 배포(자체 서버 이전 시): `SameSite=Strict`로 설정만 바꾼다.
 - 결정 전에도 지키는 조건: refresh token을 `localStorage`/`sessionStorage`에 저장하지 않는다.
 
@@ -69,6 +70,8 @@ GitHub Pages(`*.github.io`)와 Render(`*.onrender.com`)는 서로 **다른 site*
 
 - 업무 API는 `Authorization: Bearer`만 인정하고 쿠키를 인증에 쓰지 않는다.
 - 쿠키를 쓰는 `/auth/refresh`, `/auth/logout`은 `POST`이며 `Origin` 정확 일치와 커스텀 헤더(`X-Requested-With: erp-web`, preflight 유발)를 모두 요구한다.
+- 로그인도 같은 두 검사를 요구한다(로그인 CSRF 방지). API는 폼 형식 본문을 받으므로 preflight 없는 교차 사이트 전송이 핸들러까지 온다.
+- 검사는 쿠키를 읽거나 상태를 바꾸기 전에 한다.
 
 ## 8. XSS
 

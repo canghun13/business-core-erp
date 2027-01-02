@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>V4 교차 사이트 폼 시험(임시)</title>
+<!-- 이 파일을 브라우저에서 직접 연다. 배포하지 않는다. 서버는 403으로 거부해야 한다. -->
+<form id="form" method="post">
+  <label>API 주소 <input id="api" type="url" required /></label>
+  <button>폼 전송</button>
+</form>
+<script>
+  document.getElementById('form').addEventListener('submit', (event) => {
+    const api = document.getElementById('api').value.replace(/\/$/, '');
+    event.target.action = `${api}/api/v1/v4-probe/logout`;
+  });
+</script>
