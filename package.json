@@ -27,6 +27,8 @@
     "build:pages": "node scripts/pages-build.mjs",
     "test:pages": "npm run build:pages && npm run e2e:pages --workspace=@erp/e2e",
     "test:e2e": "npm run build && npm run e2e --workspace=@erp/e2e",
+    "test:e2e:db": "npm run build && npm run e2e:db --workspace=@erp/e2e",
+    "test:e2e:real": "npm run build && npm run e2e:real --workspace=@erp/e2e",
     "e2e:install": "npm run install-browsers --workspace=@erp/e2e",
     "check:docs": "node scripts/check-docs.mjs",
     "api:types": "npm run build --workspace=@erp/api && npm run openapi --workspace=@erp/api && npm run api:types --workspace=@erp/web",

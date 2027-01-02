@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Flex, Typography } from 'antd';
+import { Link } from 'react-router';
 import { waitForLiveness } from '../../shared/api/health';
 import { env } from '../../shared/env';
 
@@ -40,6 +41,9 @@ export function StartPage() {
         ) : (
           <Alert type="success" title="API 정상" />
         )}
+        <Typography.Paragraph style={{ marginTop: 16, marginBottom: 0 }}>
+          <Link to="/login">로그인</Link>
+        </Typography.Paragraph>
       </Card>
     </Flex>
   );

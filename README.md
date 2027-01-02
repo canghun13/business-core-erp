@@ -39,6 +39,7 @@ npm run dev
 | `npm run operator -- <명령>` | 계정·테넌트 [운영자 CLI](docs/architecture/09-operations.md#운영자-cli)(DB 쓰기) |
 | `npm run e2e:install` | Playwright Chromium 설치(최초 1회) |
 | `npm run test:e2e` | 빌드 후 Playwright. 3000·4173 포트가 비어 있어야 한다 |
+| `npm run test:e2e:db` / `npm run test:e2e:real` | 실제 API 화면 시험([09](docs/architecture/09-operations.md#web-로그인과-화면-시험), DB 쓰기) |
 | `npm run check:docs` | Markdown 내부 링크와 앵커 |
 | `npm run api:types` | 서버의 OpenAPI 문서로 web의 API 타입 생성 |
 | `npm run check:api-types` | 커밋된 타입이 서버 계약과 같은지 확인(API 빌드 후) |

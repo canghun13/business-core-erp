@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
+    "e2e:db": "playwright test --config playwright.db.config.ts",
+    "e2e:real": "node real/login-flow.ts",
     "e2e:pages": "playwright test --config playwright.pages.config.ts",
     "install-browsers": "playwright install chromium",
     "typecheck": "tsc -p tsconfig.json --noEmit"
