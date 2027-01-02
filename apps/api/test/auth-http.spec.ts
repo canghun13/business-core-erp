@@ -12,15 +12,14 @@ import { ProblemFilter, RetryableException } from '../src/common/problem.filter.
 import { BodyPipe, fields } from '../src/common/validation.js';
 import { authEnv, ORIGIN } from './auth-env.js';
 
-// 아직 구현하지 않은 인증 경로. 로그인은 실제 핸들러가 있다.
+// 아직 구현하지 않은 인증 경로. 로그인·갱신·로그아웃·me는 실제 핸들러가 있다.
 const ROUTES = [
   '/api/v1/auth/demo-login',
-  '/api/v1/auth/refresh',
-  '/api/v1/auth/logout',
   '/api/v1/auth/password/change',
   '/api/v1/platform/auth/login',
 ];
 const LOGIN = '/api/v1/auth/login';
+const IMPLEMENTED = [LOGIN, '/api/v1/auth/refresh', '/api/v1/auth/logout'];
 const csrf = { origin: ORIGIN, 'x-requested-with': 'erp-web' };
 
 let app: NestFastifyApplication | undefined;
@@ -37,7 +36,6 @@ async function start(env: Record<string, string>) {
       return { ok: true };
     });
   }
-  fastify.get('/api/v1/auth/me', async () => ({ ok: true }));
   fastify.get('/api/v1/things', async () => ({ ok: true }));
   await app.init();
   await fastify.ready();
@@ -65,17 +63,18 @@ describe('인증이 꺼진 상태', () => {
     ['운영에서 U9 차단', authEnv({ NODE_ENV: 'production' })],
   ])('%s: 인증 경로는 404이고 핸들러에 닿지 않는다', async (_, env) => {
     await start(env);
-    for (const url of [LOGIN, ...ROUTES]) expect((await post(url)).statusCode).toBe(404);
+    for (const url of [...IMPLEMENTED, ...ROUTES]) expect((await post(url)).statusCode).toBe(404);
     expect((await get('/api/v1/auth/me')).statusCode).toBe(404);
     expect(handled).toBe(0);
     expect((await get('/api/v1/things')).statusCode).toBe(200);
   });
 
-  it('실제 API의 인증 경로는 로그인뿐이고 설정이 없으면 404다', async () => {
+  it('실제 API의 인증 경로도 설정이 없으면 404다', async () => {
     app = await createApp(loadConfig({ NODE_ENV: 'test', CORS_ORIGINS: ORIGIN }));
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    expect((await post(LOGIN, csrf, '{}')).statusCode).toBe(404);
+    for (const url of IMPLEMENTED) expect((await post(url, csrf, '{}')).statusCode).toBe(404);
+    expect((await get('/api/v1/auth/me')).statusCode).toBe(404);
   });
 
   it('인증이 켜져도 구현하지 않은 경로는 없다', async () => {
@@ -146,7 +145,8 @@ describe('CSRF', () => {
 
   it('preflight와 조회는 검사하지 않고 CORS 허용 목록은 그대로다', async () => {
     await start(authEnv());
-    expect((await get('/api/v1/auth/me')).statusCode).toBe(200);
+    // 조회는 CSRF가 아니라 Bearer 검사에서 거절된다.
+    expect((await get('/api/v1/auth/me')).statusCode).toBe(401);
     const preflight = await app!.inject({
       method: 'OPTIONS',
       url: '/api/v1/auth/login',

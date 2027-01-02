@@ -1,6 +1,7 @@
 // 계정·세션·refresh token. 전역 데이터라 TenantScope가 없고 모든 조건에 userId를 둔다.
 import { Injectable } from '@nestjs/common';
 import { Database, type Db } from '../common/database.js';
+import type { SessionState } from './session-state.js';
 
 const CLEANUP_AFTER_MS = 30 * 24 * 60 * 60_000;
 const CLEANUP_BATCH = 20;
@@ -48,6 +49,100 @@ export class IdentityRepository {
       where: { email },
       select: { id: true, displayName: true, kind: true, status: true, passwordHash: true },
     });
+  }
+
+  /** 인증 요청마다 읽는다. 세션과 계정 상태를 한 번에 확인한다. */
+  async findSession(sessionId: string, userId: string) {
+    const [row] = await this.database.prisma.$queryRaw<(SessionState & { displayName: string })[]>`
+      SELECT s.environment, s.revoked_at AS revokedAt, s.idle_expires_at AS idleExpiresAt,
+             s.absolute_expires_at AS absoluteExpiresAt, u.status, u.kind,
+             u.display_name AS displayName
+      FROM auth_session s JOIN app_user u ON u.id = s.user_id
+      WHERE s.id = ${sessionId} AND s.user_id = ${userId}`;
+    return row;
+  }
+
+  /** 쿠키 토큰의 해시로 세션을 찾는다. 잠그지 않는다. */
+  async findSessionByToken(tokenHash: string) {
+    const [row] = await this.database.prisma.$queryRaw<
+      { sessionId: string; userId: string; environment: string; lastTenantId: string | null }[]
+    >`
+      SELECT s.id AS sessionId, s.user_id AS userId, s.environment,
+             s.last_tenant_id AS lastTenantId
+      FROM auth_refresh_token t JOIN auth_session s ON s.id = t.session_id
+      WHERE t.token_hash = ${tokenHash}`;
+    return row;
+  }
+
+  async lockSession(db: Db, sessionId: string) {
+    const [row] = await db.$queryRaw<
+      (Omit<SessionState, 'status' | 'kind'> & { userId: string; lastTenantId: string | null })[]
+    >`
+      SELECT user_id AS userId, environment, last_tenant_id AS lastTenantId,
+             revoked_at AS revokedAt, idle_expires_at AS idleExpiresAt,
+             absolute_expires_at AS absoluteExpiresAt
+      FROM auth_session WHERE id = ${sessionId} FOR UPDATE`;
+    return row;
+  }
+
+  async lockToken(db: Db, sessionId: string, tokenHash: string) {
+    const [row] = await db.$queryRaw<{ id: string; rotatedAt: Date | null }[]>`
+      SELECT id, rotated_at AS rotatedAt FROM auth_refresh_token
+      WHERE session_id = ${sessionId} AND token_hash = ${tokenHash} FOR UPDATE`;
+    return row;
+  }
+
+  findUser(db: Db, userId: string) {
+    return db.appUser.findUnique({
+      where: { id: userId },
+      select: { displayName: true, kind: true, status: true },
+    });
+  }
+
+  /** 아직 회전하지 않은 토큰 하나만 바꾼다. 바꾸지 못했으면 false. */
+  async rotateToken(
+    db: Db,
+    rotation: {
+      sessionId: string;
+      tokenId: string;
+      newTokenId: string;
+      newTokenHash: string;
+      now: Date;
+    },
+  ): Promise<boolean> {
+    const { sessionId, tokenId, newTokenId, newTokenHash, now } = rotation;
+    const { count } = await db.authRefreshToken.updateMany({
+      where: { sessionId, id: tokenId, rotatedAt: null },
+      data: { rotatedAt: now },
+    });
+    if (count !== 1) return false;
+    await db.authRefreshToken.createMany({
+      data: [{ sessionId, id: newTokenId, tokenHash: newTokenHash, createdAt: now }],
+    });
+    return true;
+  }
+
+  async touchSession(
+    db: Db,
+    sessionId: string,
+    userId: string,
+    data: { lastRefreshedAt: Date; idleExpiresAt: Date; lastTenantId?: string },
+  ): Promise<void> {
+    await db.authSession.updateMany({ where: { id: sessionId, userId }, data });
+  }
+
+  async revokeSession(
+    db: Db,
+    sessionId: string,
+    userId: string,
+    now: Date,
+    reason: string,
+  ): Promise<boolean> {
+    const { count } = await db.authSession.updateMany({
+      where: { id: sessionId, userId, revokedAt: null },
+      data: { revokedAt: now, revokeReason: reason },
+    });
+    return count === 1;
   }
 
   /** 같은 계정의 로그인을 직렬화한다(세션 수 제한). 잠금 조회는 최신 값을 읽는다. */

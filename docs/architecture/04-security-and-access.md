@@ -1,6 +1,6 @@
 # 04. 인증·권한·웹 보안
 
-상태: 설계(미구현). 10절(의존성)과 11절(API 보안 기반)은 적용했다. 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 인증의 상세 계약(API·DB·화면·검증)은 [11](11-identity-design.md) 참조.
+상태: 설계. 10절(의존성)과 11절(API 보안 기반)을 적용했고, 인증·권한 검사의 구현 범위는 [11](11-identity-design.md#3단계-중-갱신로그아웃me2027-01-02)을 따른다. 결정 배경은 [ADR-0003](../adr/0003-auth-tokens-cross-site.md), 인증의 상세 계약(API·DB·화면·검증)은 [11](11-identity-design.md) 참조.
 
 ## 1. 관리자 분리
 
