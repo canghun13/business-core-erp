@@ -151,7 +151,7 @@ API  https://business-core-erp-api.onrender.com
   승인 없는 데이터 삭제, migrate reset, migrate dev, db push,
   대량 데이터 생성과 부하 시험.
 - 테스트 데이터는 테스트 전용 테넌트와 TEST- + 실행 ID만 쓴다.
-- 업무 테이블과 업무 마이그레이션은 아직 없다.
+- 인증 업무 테이블 18개 적용 (20270102120000_identity_base).
 
 
 8. 백업과 복원
@@ -232,7 +232,7 @@ Docker 이미지와 Linux 검증은 CI가 맡는다.
 
 인증 상세 설계 완료 (docs/architecture/11-identity-design.md)
 1단계 공통 기반 구현 (DB 없음). 인증 API·세션 처리는 미구현
-2단계 스키마·마이그레이션 SQL 작성, DB에는 미적용 (docs/architecture/10)
+2단계 스키마 적용·검증 완료 (docs/architecture/10). 3단계 로그인·세션은 미구현
     ADR-0003  채택: Partitioned refresh 쿠키, 미지원 브라우저는 재로그인
     U2        일부 구현 (환경별 토큰 거부). 세션 환경 확인은 구현 후
     U28       지연 계산 구현. 로그인 API 연결 후 확인
