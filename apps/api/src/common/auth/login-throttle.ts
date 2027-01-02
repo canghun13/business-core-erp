@@ -20,6 +20,8 @@ interface Entry {
 export function createLoginThrottle(now: () => number = Date.now, capacity = MAX_ENTRIES) {
   // Map의 순서를 마지막 사용 순서로 유지한다.
   const entries = new Map<string, Entry>();
+  // 비밀번호를 확인 중인 요청 수. 항목을 지우거나 버려도 유지한다.
+  const pending = new Map<string, number>();
   const keyOf = (email: string) => createHash('sha256').update(email).digest('base64url');
 
   /** 지연 중이 아닌 오래된 항목부터 버린다. 모두 지연 중이면 새 키는 한 칸을 함께 쓴다. */
@@ -49,7 +51,10 @@ export function createLoginThrottle(now: () => number = Date.now, capacity = MAX
   const seconds = (ms: number) => Math.ceil(ms / 1000);
 
   return {
-    /** 비밀번호를 확인하기 전에 부른다. 0이면 진행하고, 아니면 다시 시도할 때까지의 초다. */
+    /**
+     * 비밀번호를 확인하기 전에 부른다. 0이면 진행하고, 아니면 다시 시도할 때까지의 초다.
+     * 0을 받았으면 결과를 기록(fail·clear)한 뒤 반드시 release를 부른다.
+     */
     attempt(email: string): number {
       const [, entry, time] = load(email);
       if (entry.blockedUntil > time) return seconds(entry.blockedUntil - time);
@@ -58,15 +63,30 @@ export function createLoginThrottle(now: () => number = Date.now, capacity = MAX
         entry.attempts = 0;
       }
       if (entry.attempts >= PER_MINUTE) return seconds(entry.windowStart + MINUTE_MS - time);
+      // 확인 중인 요청이 모두 실패해도 순차 시도보다 많이 확인하지 않게 한다.
+      // 지연이 시작되기까지 남은 실패 수만큼, 지연이 끝난 뒤에는 한 번에 하나만 받는다.
+      const account = keyOf(email);
+      const running = pending.get(account) ?? 0;
+      if (running >= Math.max(1, FREE_FAILURES + 1 - entry.failures)) return 1;
+      pending.set(account, running + 1);
       entry.attempts += 1;
       return 0;
     },
-    fail(email: string): void {
+    /** 이번 실패로 지연이 시작됐으면 true(인증 이벤트를 한 번만 남기기 위한 값). */
+    fail(email: string): boolean {
       const [, entry, time] = load(email);
       entry.failures += 1;
       entry.touchedAt = time;
       const step = entry.failures - FREE_FAILURES;
       if (step > 0) entry.blockedUntil = time + DELAYS_MS[Math.min(step, DELAYS_MS.length) - 1]!;
+      return step === 1;
+    },
+    /** 비밀번호 확인이 끝났다. 확인하지 못하고 끝난 경우에도 부른다. */
+    release(email: string): void {
+      const account = keyOf(email);
+      const running = pending.get(account) ?? 0;
+      if (running > 1) pending.set(account, running - 1);
+      else pending.delete(account);
     },
     /** 로그인 성공 또는 재설정 완료. */
     clear(email: string): void {

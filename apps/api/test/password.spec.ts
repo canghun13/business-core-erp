@@ -127,7 +127,10 @@ describe('계정 단위 로그인 지연(U28)', () => {
     const advance = (ms: number) => (time += ms);
     const failOnce = () => {
       const wait = throttle.attempt(email);
-      if (wait === 0) throttle.fail(email);
+      if (wait === 0) {
+        throttle.fail(email);
+        throttle.release(email);
+      }
       return wait;
     };
     return { throttle, advance, failOnce };
@@ -155,10 +158,42 @@ describe('계정 단위 로그인 지연(U28)', () => {
 
   it('계정당 분 5회다', () => {
     const { throttle, advance } = setup();
-    for (let i = 0; i < 5; i += 1) expect(throttle.attempt(email)).toBe(0);
+    for (let i = 0; i < 5; i += 1) {
+      expect(throttle.attempt(email)).toBe(0);
+      throttle.release(email);
+    }
     expect(throttle.attempt(email)).toBe(60);
     advance(60_000);
     expect(throttle.attempt(email)).toBe(0);
+  });
+
+  it.each([
+    [0, 5],
+    [2, 3],
+    [4, 1],
+    [5, 1],
+    [7, 1],
+  ])('실패 %i회 뒤의 동시 요청은 %i건만 확인한다', (failures, admitted) => {
+    const { throttle, advance, failOnce } = setup();
+    for (let i = 0; i < failures; i += 1) {
+      advance(300_000);
+      failOnce();
+    }
+    advance(300_000);
+    const waits = Array.from({ length: 5 }, () => throttle.attempt(email));
+    expect(waits.filter((wait) => wait === 0)).toHaveLength(admitted);
+    expect(waits.slice(admitted)).toEqual(Array(5 - admitted).fill(1));
+  });
+
+  it('확인 중인 자리는 성공으로 지워도 남고 release로 돌려준다', () => {
+    const { throttle, advance } = setup();
+    for (let i = 0; i < 5; i += 1) throttle.attempt(email);
+    throttle.clear(email);
+    expect(throttle.attempt(email)).toBe(1);
+    throttle.release(email);
+    expect(throttle.attempt(email)).toBe(0);
+    advance(60_000);
+    expect(throttle.attempt(email)).toBe(1);
   });
 
   it('성공하거나 24시간 실패가 없으면 지운다', () => {
