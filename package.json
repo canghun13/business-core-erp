@@ -22,6 +22,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test --workspaces --if-present",
+    "operator": "npm run build --silent --workspace=@erp/api && node apps/api/dist/cli/operator.js",
     "test:db": "npm run test:db --workspace=@erp/api",
     "build:pages": "node scripts/pages-build.mjs",
     "test:pages": "npm run build:pages && npm run e2e:pages --workspace=@erp/e2e",

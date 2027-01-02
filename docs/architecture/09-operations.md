@@ -650,6 +650,39 @@ sops exec-env ../erp-secrets/dev.env "node scripts/with-auth.mjs home npm run de
 
 `home`은 집 PC, `office`는 회사 PC가 쓴다. `public`은 [U9](11-identity-design.md#공개-로그인-차단u9) 해결 전에는 만들거나 Render에 넣지 않는다.
 
+### 운영자 CLI
+
+계정과 테넌트의 초기 구성, 복구에 쓴다. 업무 계정 `erp_dev`와 TLS가 아니면 접속하지 않는다. **집·회사·공개 환경이 DB 하나를 함께 쓰므로 여기서 만든 계정은 모든 환경에 있다.**
+
+```text
+sops exec-env ../erp-secrets/dev.env "npm run operator -- <명령>"
+```
+
+| 명령 | 내용 |
+| --- | --- |
+| `help`, `status` | 사용법. 플랫폼 관리자 수와 테넌트 목록(읽기 전용) |
+| `admin create`, `admin reset-password` | 플랫폼 관리자 |
+| `tenant create` | 테넌트 개설. 유형은 `NORMAL`(기본), `TEST` |
+| `invite create`, `invite revoke`, `invite accept` | 테넌트 관리자 초대(72시간). 다시 만들려면 `--reissue` |
+| `reset-link create`, `reset-link revoke`, `reset-link use` | 비밀번호 재설정(30분) |
+| `account disable`, `account enable` | 계정 상태. 비활성화는 모든 세션과 링크를 거둔다 |
+
+- 비밀번호와 링크는 명령 인자로 받지 않고 입력창에서만 받는다. 터미널이 아니면 받지 않으며 Git Bash(mintty)는 안 될 수 있다.
+- 링크는 한 번만 출력한다. 터미널 밖으로 보내면(파일, 파이프) 만들기 전에 멈춘다. 사용한 뒤 터미널 화면을 지운다.
+- 이메일·코드·이름은 생략하면 묻는다.
+
+플랫폼 관리자와 테넌트 계정은 같은 이메일이어도 별개다. `admin reset-password`는 테넌트 계정의 비밀번호를 바꾸지 않는다.
+
+처음 구성하는 순서:
+
+```text
+sops exec-env ../erp-secrets/dev.env "npm run operator -- status"
+sops exec-env ../erp-secrets/dev.env "npm run operator -- admin create"
+sops exec-env ../erp-secrets/dev.env "npm run operator -- tenant create"
+sops exec-env ../erp-secrets/dev.env "npm run operator -- invite create"
+sops exec-env ../erp-secrets/dev.env "npm run operator -- invite accept"
+```
+
 ### 수동 마이그레이션
 
 root는 모든 권한을 가지므로 승인, 백업, SQL 검토가 유일한 보호 수단이다. 시험 테이블로 한 번 실행했고([U6](10-verification-plan.md#2027-01-01-u6-실제-마이그레이션과-무결성-검증)) 첫 업무 마이그레이션은 [2027-01-02에 적용했다](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-적용과-검증). 실패·부분 적용의 복구는 [작성 기록](10-verification-plan.md#2027-01-02-첫-업무-마이그레이션-작성db-미적용)의 표를 따른다.

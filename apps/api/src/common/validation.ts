@@ -24,6 +24,7 @@ export const fields = {
   },
   /** 로그인·확인용. 새 비밀번호의 정책은 passwordViolations가 본다. */
   password: { max: 128, normalize: (value: string) => value.normalize('NFC') },
+  displayName: { max: 100, normalize: (value: string) => value.trim().normalize('NFC') },
   token: { max: 43, pattern: /^[A-Za-z0-9_-]{43}$/ },
   uuid: { max: 36, pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ },
 } satisfies Record<string, StringRule>;

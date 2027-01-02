@@ -8,11 +8,18 @@ import { createPasswordHasher } from './common/auth/password.js';
 import type { AppConfig } from './common/config.js';
 import { APP_CONFIG, Database } from './common/database.js';
 import { HealthController } from './health/health.controller.js';
+import { AccountController } from './identity/account.controller.js';
+import { AccountRepository } from './identity/account.repository.js';
 import { AuthController } from './identity/auth.controller.js';
 import { AuthGuard } from './identity/auth.guard.js';
 import { IdentityRepository } from './identity/identity.repository.js';
+import { InvitationService } from './identity/invitation.service.js';
 import { LOGIN_THROTTLE, LoginService, PASSWORD_HASHER } from './identity/login.service.js';
+import { MemberController } from './identity/member.controller.js';
+import { PasswordService } from './identity/password.service.js';
 import { SessionService } from './identity/session.service.js';
+import { AUTH_ENVIRONMENT_NAME, INVITATION_ISSUERS } from './identity/tokens.js';
+import { PlatformRepository } from './platform/platform.repository.js';
 import { TenancyService } from './tenancy/tenancy.service.js';
 
 @Module({})
@@ -20,7 +27,7 @@ export class AppModule {
   static register(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController],
+      controllers: [HealthController, AuthController, AccountController, MemberController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         Database,
@@ -30,6 +37,13 @@ export class AppModule {
         LoginService,
         SessionService,
         AccessService,
+        AccountRepository,
+        InvitationService,
+        PasswordService,
+        PlatformRepository,
+        { provide: INVITATION_ISSUERS, useExisting: PlatformRepository },
+        // 인증이 꺼져 있으면 인증 경로가 404라 쓰이지 않는다.
+        { provide: AUTH_ENVIRONMENT_NAME, useValue: config.auth?.environment ?? 'cli' },
         // 등록한 순서로 실행한다. 인증 뒤에 권한을 본다.
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
